@@ -71,17 +71,37 @@ function lerAvisoEmTabela(texto: string): Comunicado | null {
     if (!/^\s*\d+\s/.test(bruta)) continue;
     const celulas = bruta.split("\t").map((c) => c.trim());
     const i = celulas.findIndex((c) => /^BR-?\s*[A-Z]{2}-?\s*\d+$/i.test(c));
-    if (i < 2) continue;
-    const resto = celulas.slice(i + 1).join(" ");
+    let mercadoria: string, unidade: string, resto: string;
+    if (i >= 2) {
+      mercadoria = celulas[i - 2];
+      unidade = celulas[i - 1];
+      resto = celulas.slice(i + 1).join(" ");
+    } else {
+      // Layout de 25/11/2026 (375/2026 em diante): a linha vem sem tabs —
+      // "1 SALTO ELOPACK FILIAL PALETES DE MADEIRA CAMERA FIXA SALTO BR-SP1024 200 25/11/2026 8:00 32 min 56°C".
+      // A unidade começa em CAMERA/CÂMARA/ESTUFA; a mercadoria, na primeira palavra de produto.
+      const s = bruta.match(/^\s*\d+\s+(.+?)\s+(BR-?\s*[A-Z]{2}-?\s*\d+)\s+(.+)$/i);
+      if (!s) continue;
+      const u = s[1].match(/^(.*?)\s+((?:C[AÂ]MERA|C[AÂ]MARA|ESTUFA|UNIDADE)\b.*)$/i);
+      if (!u) continue;
+      const p = u[1].search(/\b(PALETES?|PALLETS?|RIPAS?|TAMPAS?|KITS?|CAIXAS?|ENGRADADOS?|SKIDS?|BLOCOS?|T[ÁA]BUAS?|SUPORTES?|EMBALAGE(?:M|NS)|MADEIRA)\b/i);
+      mercadoria = p >= 0 ? u[1].slice(p) : u[1];
+      unidade = u[2];
+      resto = s[3];
+    }
     const r = resto.match(/^(\d[\d.,]*)\s+(\d{2}\/\d{2}\/\d{4})\s+(\d{1,2}):(\d{2})\s+(\d+)\s*min\s+([\d,.]+)\s*°?\s*C/i);
     if (!r) continue;
-    linhas.push({ mercadoria: celulas[i - 2], unidade: celulas[i - 1], qtd: r[1], data: r[2], h: r[3], m: r[4], min: r[5], temp: r[6] });
+    linhas.push({ mercadoria, unidade, qtd: r[1], data: r[2], h: r[3], m: r[4], min: r[5], temp: r[6] });
   }
   const itens = linhas.map((l) => ({ produto: frase(l.mercadoria), qtd: l.qtd }));
   const um = itens.length === 1;
   const primeira = linhas[0];
   return {
-    numero: texto.match(/^\s*(\d{1,4}\/\d{4}(?:-[A-Z]+)?)\s*$/m)?.[1] ?? null,
+    // Antigo: o nº sozinho na linha ("365/2026"); novo: no título ("…FITOSSANITÁRIO Nº 375/2026").
+    numero:
+      texto.match(/^\s*(\d{1,4}\/\d{4}(?:-[A-Z]+)?)\s*$/m)?.[1] ??
+      texto.match(/COMUNICADO DE TRATAMENTO FITOSSANIT[ÁA]RIO\s*N\s*[°º]?\s*(\d{1,4}\/\d{4}(?:-[A-Z]+)?)/i)?.[1] ??
+      null,
     tomadorNome: tomador[1].trim(),
     tomadorCnpj: tomador[2].replace(/\s+/g, ""),
     endereco: local[1].trim(),
