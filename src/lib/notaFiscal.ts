@@ -76,10 +76,13 @@ function abaixo(t: string, rotulo: RegExp): string | null {
   return v || null;
 }
 
-/** Lotes da observação: "600 UN LOTE/UR 715", "421 UN LOTE/UR 716, 229 UN LOTE/UR 717", "LOTE/UR 715/716". */
+/**
+ * Lotes da observação: "600 UN LOTE/UR 715", "421 UN LOTE/UR 716, 229 UN LOTE/UR 717", "LOTE/UR 715/716",
+ * e com o tipo do palete no meio (LG, dez/2026): "300 UN PLES -LOTE/UR 839".
+ */
 export function lotesDaObservacao(obs: string): LoteNota[] {
   const out: LoteNota[] = [];
-  const re = /(?:(\d[\d.]*)\s*UN\.?\s*)?LOTES?\s*\/?\s*(?:UR)?\s*:?\s*(\d+(?:\s*(?:\/|\be\b|;)\s*\d+)*)/gi;
+  const re = /(?:(\d[\d.]*)\s*UN\.?\s*(?:(?!LOTE)[A-Z][A-Z0-9]{1,10}\s*)?-?\s*)?LOTES?\s*\/?\s*(?:UR)?\s*:?\s*(\d+(?:\s*(?:\/|\be\b|;)\s*\d+)*)/gi;
   for (const m of obs.matchAll(re)) {
     // "lote:10/26" (Pinustan) é mês/ano, não os lotes 10 e 26: fica para o loteMesAno.
     const mesAno = m[2].trim().match(/^(\d{2})\s*\/\s*(\d{2})$/);
@@ -173,6 +176,25 @@ export function lerNotaFiscal(texto: string): NotaFiscal | null {
       const m = l.match(/^(.+?)\s*\t\s*\S+\s+\d{8}\s+\d{4}\s+\d{4}\s+([A-Z]{1,4})\.?\s+(\d[\d.]*(?:,\d+)?)\s+([\d.]+,\d{2,4})\s+([\d.]+,\d{2})\b/);
       if (m && Math.abs(num(m[3]) * num(m[4]) - num(m[5])) < 0.05) itens.push({ descricao: m[1].replace(/[\s;,]+$/, "").trim(), quantidade: num(m[3]), unidade: m[2] });
     }
+  }
+  // Layout da reforma tributária (LG, dez/2026: colunas de IBS/CBS): cada item em várias linhas —
+  // descrição ("PALLET MADEIRA 980X1170X135MM ME" ↵ "PLES02"), "[CÓD 141] [NCM 44152000] …", "CST… 000",
+  // "CFOP.. 6101 300,00" (a quantidade) e "[UN] 37,68 11.304,00" (unidade, unitário, total). Vale só se
+  // quantidade x unitário = total.
+  if (!itens.length) {
+    const ls = texto.split("\n").map((l) => l.replace(/[ \t]+/g, " ").trim());
+    let inicio = 0;
+    ls.forEach((l, i) => {
+      // Fim do item anterior (última linha dos tributos) ou o cabeçalho da tabela.
+      if (/^IBS MUN\b/i.test(l) || /VLR\s+UNIT/i.test(l)) inicio = i + 1;
+      const q = l.match(/^CFOP\.*\s*\d\.?\d{3}\s+(\d[\d.]*,\d{2,4})$/i);
+      const v = q && (ls[i + 1] ?? "").match(/^\[([A-Z]{1,4})\]\s+([\d.]+,\d{2,10})\s+([\d.]+,\d{2})\b/i);
+      if (!q || !v || Math.abs(num(q[1]) * num(v[2]) - num(v[3])) >= 0.05) return;
+      const iCod = ls.slice(inicio, i).findIndex((x) => /^\[C[ÓO]D\b/i.test(x));
+      const desc = ls.slice(inicio, iCod >= 0 ? inicio + iCod : i).filter((x) => x && !/^(CST|DESCRI[ÇC][ÃA]O DO PRODUTO)\b/i.test(x)).join(" ");
+      itens.push({ descricao: desc.trim(), quantidade: num(q[1]), unidade: v[1].toUpperCase() });
+      inicio = i + 2;
+    });
   }
   if (!itens.length) {
     for (const l of t.split("\n")) {
