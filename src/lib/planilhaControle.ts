@@ -155,7 +155,12 @@ export async function lerPlanilhaControle(buffer: ArrayBuffer): Promise<LinhaCon
     for (let r = cab + 1; r <= ws.rowCount; r++) {
       const row = ws.getRow(r);
       const d: Partial<Record<Col, string>> = {};
-      mapa.forEach((k, col) => (d[k] = texto(row.getCell(col).value)));
+      mapa.forEach((k, col) => {
+        const v = row.getCell(col).value;
+        // Número em coluna formatada como data (Madepar: CICLO 358 aparece "23/12/1900", FARDOS 36
+        // "04/02/1900"): volta ao número de série do Excel.
+        d[k] = k !== "data" && v instanceof Date && v.getUTCFullYear() < 1910 ? String(Math.round(v.getTime() / 86400000 + 25569)) : texto(v);
+      });
       if (!d.fardos && !d.volume) continue;
       // Bitola: coluna própria ("23 mm", "22") ou dentro do PRODUTO ("Pinus 19mm", "17mm") ou a
       // primeira medida da peça (Palletimber: "17,5x127x1,216" -> 17,5 mm; "88X127X1,200" -> 88 mm).
