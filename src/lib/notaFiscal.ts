@@ -180,15 +180,17 @@ export function lerNotaFiscal(texto: string): NotaFiscal | null {
   // Layout da reforma tributária (LG, dez/2026: colunas de IBS/CBS): cada item em várias linhas —
   // descrição ("PALLET MADEIRA 980X1170X135MM ME" ↵ "PLES02"), "[CÓD 141] [NCM 44152000] …", "CST… 000",
   // "CFOP.. 6101 300,00" (a quantidade) e "[UN] 37,68 11.304,00" (unidade, unitário, total). Vale só se
-  // quantidade x unitário = total.
+  // quantidade x unitário = total. O "[UN]" às vezes fica sozinho na linha, com unitário e total na de baixo
+  // ("[UN]" ↵ "51,75 39.019,50 ICMS…", NF 6983), ou no fim da linha do CFOP.
   if (!itens.length) {
     const ls = texto.split("\n").map((l) => l.replace(/[ \t]+/g, " ").trim());
     let inicio = 0;
     ls.forEach((l, i) => {
       // Fim do item anterior (última linha dos tributos) ou o cabeçalho da tabela.
       if (/^IBS MUN\b/i.test(l) || /VLR\s+UNIT/i.test(l)) inicio = i + 1;
-      const q = l.match(/^CFOP\.*\s*\d\.?\d{3}\s+(\d[\d.]*,\d{2,4})$/i);
-      const v = q && (ls[i + 1] ?? "").match(/^\[([A-Z]{1,4})\]\s+([\d.]+,\d{2,10})\s+([\d.]+,\d{2})\b/i);
+      const q = l.match(/^CFOP\.*\s*\d\.?\d{3}\s+(\d[\d.]*,\d{2,4})(?:\s+(\[[A-Z]{1,4}\]))?$/i);
+      const seguinte = `${q?.[2] ?? ""} ${ls[i + 1] ?? ""} ${/^\[[A-Z]{1,4}\]$/i.test(ls[i + 1] ?? "") ? (ls[i + 2] ?? "") : ""}`.trim();
+      const v = q && seguinte.match(/^\[([A-Z]{1,4})\]\s+([\d.]+,\d{2,10})\s+([\d.]+,\d{2})\b/i);
       if (!q || !v || Math.abs(num(q[1]) * num(v[2]) - num(v[3])) >= 0.05) return;
       const iCod = ls.slice(inicio, i).findIndex((x) => /^\[C[ÓO]D\b/i.test(x));
       const desc = ls.slice(inicio, iCod >= 0 ? inicio + iCod : i).filter((x) => x && !/^(CST|DESCRI[ÇC][ÃA]O DO PRODUTO)\b/i.test(x)).join(" ");
