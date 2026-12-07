@@ -530,6 +530,21 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
 
   return (
     <div className="view">
+      {/* Recomeça do zero (sem recarregar a página): volta para a escolha da empresa. */}
+      {cnpj && (
+        <div className="toolbar" style={{ marginBottom: 10, justifyContent: "flex-end" }}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              escolher("");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          >
+            Novo comunicado
+          </button>
+        </div>
+      )}
       <div className="card" style={{ marginBottom: 14 }}>
         <div className="kpi-label">Empresa do comunicado</div>
         <select value={cnpj} onChange={(e) => escolher(e.target.value)} aria-label="Empresa" disabled={!empresas}>
