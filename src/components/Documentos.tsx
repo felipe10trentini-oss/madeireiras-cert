@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import type { CertificadoMestre, DemonstrativoRastreabilidade } from "@/lib/certificadoMestre";
 import {
   CAMPOS_MANUAIS,
@@ -65,17 +65,49 @@ export function Documentos({ senha, sair }: { senha: string; sair: () => void })
   // Compradores frequentes cadastrados na aba Cadastros (sem a tabela no banco, a lista padrão).
   const [compradores, setCompradores] = useState<string[]>(COMPRADORES_FREQUENTES);
 
-  useEffect(() => {
-    fetch("/api/madeireiras", { headers: cabecalhoSenha(senha), cache: "no-store" })
-      .then(async (r) => (r.status === 401 ? sair() : setEmpresas((await r.json()).empresas ?? [])))
-      .catch(() => setErro("Não foi possível carregar o cadastro."));
+  const carregarCompradores = useCallback(() => {
     fetch("/api/madeireiras/compradores", { headers: cabecalhoSenha(senha), cache: "no-store" })
       .then(async (r) => {
         const d = await r.json().catch(() => ({}));
         if (r.ok && Array.isArray(d.compradores)) setCompradores(d.compradores.map((c: { razao: string }) => c.razao));
       })
       .catch(() => undefined);
-  }, [senha, sair]);
+  }, [senha]);
+
+  useEffect(() => {
+    fetch("/api/madeireiras", { headers: cabecalhoSenha(senha), cache: "no-store" })
+      .then(async (r) => (r.status === 401 ? sair() : setEmpresas((await r.json()).empresas ?? [])))
+      .catch(() => setErro("Não foi possível carregar o cadastro."));
+    carregarCompradores();
+  }, [senha, sair, carregarCompradores]);
+
+  // Comprador cadastrado em outra aba do navegador (Cadastros): a lista se atualiza ao voltar para esta.
+  useEffect(() => {
+    const voltar = () => document.visibilityState === "visible" && carregarCompradores();
+    document.addEventListener("visibilitychange", voltar);
+    window.addEventListener("focus", voltar);
+    return () => {
+      document.removeEventListener("visibilitychange", voltar);
+      window.removeEventListener("focus", voltar);
+    };
+  }, [carregarCompradores]);
+
+  /** Comprador digitado no 2.1 que ainda não está na lista: grava no banco (o mesmo cadastro da aba Cadastros). */
+  async function salvarComprador(razao: string) {
+    try {
+      const res = await fetch("/api/madeireiras/compradores", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...cabecalhoSenha(senha) },
+        body: JSON.stringify({ razao }),
+      });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) return setToast(d.error ?? "Não foi possível salvar o comprador.");
+      setToast(`${razao} salvo na lista de compradores.`);
+      carregarCompradores();
+    } catch {
+      setToast("Não foi possível conectar ao servidor.");
+    }
+  }
 
   useEffect(() => {
     if (!toast) return;
@@ -338,6 +370,15 @@ export function Documentos({ senha, sair }: { senha: string; sair: () => void })
                       <option key={c}>{c}</option>
                     ))}
                   </select>
+                  {(() => {
+                    const novo = (valores["2.1"] ?? "").replace(/\s+/g, " ").trim();
+                    const naLista = compradores.some((c) => c.toLowerCase() === novo.toLowerCase());
+                    return novo.length >= 3 && !/^nihil$/i.test(novo) && !naLista ? (
+                      <button type="button" className="link" onClick={() => void salvarComprador(novo)}>
+                        Salvar “{novo}” na lista de compradores
+                      </button>
+                    ) : null;
+                  })()}
                 </div>
                 {manuais.map((c) => (
                   <div className="field" key={c.k}>
