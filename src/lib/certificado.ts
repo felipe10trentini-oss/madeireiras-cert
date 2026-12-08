@@ -101,6 +101,8 @@ export interface RegraEmpresa {
   prestadorCnpj?: string;
   /** Tomador sempre o mesmo (Reis -> Madeireira São Gabriel); campos vazios usam os da empresa. */
   tomadorFixo?: Partial<Tomador> & { razao: string; cnpj: string };
+  /** Secagem (KD/HT em estufa) sempre para o mesmo tomador, pelo CNPJ no Cadastro de terceiros (Madeval -> Resimad). */
+  tomadorSecagemCnpj?: string;
 }
 
 export const REGRAS_EMPRESA: Record<string, RegraEmpresa> = {
@@ -129,7 +131,8 @@ export const REGRAS_EMPRESA: Record<string, RegraEmpresa> = {
   "06249793000163": { tomadorFixo: { razao: "Madeireira São Gabriel Ltda", cnpj: "40.950.343/0001-31" } }, // Reis
   "83951012000129": { ajusteFimMin: -1, madeiraEmRipas: true }, // Madeico
   "15705169000114": { relatorioAqfHM: true, minSemEspaco: true }, // AGK
-  "12579164000102": { relatorioAqfHM: true }, // Madeval
+  // Madeval: a secagem é sempre para a Resimad (certificados desde o 239, nov/2026); o AQF segue o comunicado.
+  "12579164000102": { relatorioAqfHM: true, tomadorSecagemCnpj: "05386124000251" },
   "09146616000140": { relatorioAqfHM: true }, // Madepallete (relatório "00h32m")
   "52249461000104": { caixasEmKit: true }, // TLP
   // Madepar: programações protocoladas fora da sequência do mês (14/10/2026).
@@ -616,8 +619,15 @@ export function montarCertificado(e: EntradaCertificado, tipo: TipoTratamento): 
     : undefined;
   if (regra.prestadorCnpj && !matriz) avisos.push("Não achei a matriz no cadastro: confira os dados do prestador (1.x).");
   const prestador = matriz ?? empresa;
+  // Secagem com tomador próprio (Madeval -> Resimad): os dados vêm do Cadastro de terceiros.
+  const secagemPara = regra.tomadorSecagemCnpj && tipo !== "AQF" && !tomadorOutro ? e.tomadores?.[soDigitos(regra.tomadorSecagemCnpj)] : undefined;
+  if (regra.tomadorSecagemCnpj && tipo !== "AQF" && !tomadorOutro && !secagemPara) {
+    avisos.push("A secagem desta empresa vai para um tomador fixo que não está no Cadastro de terceiros: preencha os dados do tomador (2.x).");
+  }
   // Tomador fixo (Reis -> São Gabriel) ou a própria filial; sem isso, o do comunicado ou "Nihil".
-  const fixo: Tomador | null = matriz
+  const fixo: Tomador | null = secagemPara
+    ? { razao: secagemPara.razao, cnpj: secagemPara.cnpj, endereco: secagemPara.endereco ?? "", telefone: secagemPara.telefone ?? "", email: secagemPara.email ?? "" }
+    : matriz
     ? { razao: empresa.razaoSocial, cnpj: empresa.cnpj, endereco: empresa.endereco ?? "", telefone: empresa.telefone ?? "", email: regra.email ?? empresa.email ?? "" }
     : regra.tomadorFixo && !tomadorOutro
       ? {
