@@ -53,6 +53,8 @@ export function Emissao({ senha, sair }: { senha: string; sair: () => void }) {
   const [conferiuDivergencias, setConferiuDivergencias] = useState(false);
   const [sequenciaConferida, setSequenciaConferida] = useState<string[]>([]);
   const docRef = useRef<HTMLDivElement>(null);
+  const relatorioRef = useRef<{ copiar: () => void }>(null);
+  const drRef = useRef<{ copiar: () => void }>(null);
   // Certificados já registrados nesta tela (copiar duas vezes não conta duas emissões).
   const registrados = useRef(new Set<string>());
 
@@ -543,6 +545,17 @@ export function Emissao({ senha, sair }: { senha: string; sair: () => void }) {
             <button type="button" className="btn" onClick={novo}>
               Novo certificado
             </button>
+            {/* Atalhos do topo: copiam o mesmo que os quadros do fim da página (relatório e DR). */}
+            {montado && empresa && valores && (
+              <button type="button" className="btn" onClick={() => relatorioRef.current?.copiar()} title="Copia a linha do relatório do MAPA (o quadro do fim da página)">
+                Copiar relatório
+              </button>
+            )}
+            {montado && empresa && valores && (empresa.config?.temDR ?? !!empresa.estilo?.dr) && (
+              <button type="button" className="btn" onClick={() => drRef.current?.copiar()} title="Copia a data e o horário do fim para a DR (o quadro do fim da página)">
+                Copiar DR
+              </button>
+            )}
             <button type="button" className="btn primary lg" onClick={copiar} disabled={!montado}>
               Copiar certificado
             </button>
@@ -588,6 +601,7 @@ export function Emissao({ senha, sair }: { senha: string; sair: () => void }) {
 
               {empresa && valores && (
                 <LinhaRelatorioCard
+                  ref={relatorioRef}
                   key={`${empresa.cnpj}-${tipo}`}
                   senha={senha}
                   empresa={empresa}
@@ -604,7 +618,7 @@ export function Emissao({ senha, sair }: { senha: string; sair: () => void }) {
                 />
               )}
               {empresa && valores && (
-                <DrCard empresa={empresa} valores={valores} tipo={tipo} curva={curva} onToast={setToast} />
+                <DrCard ref={drRef} empresa={empresa} valores={valores} tipo={tipo} curva={curva} onToast={setToast} />
               )}
             </>
           ) : (

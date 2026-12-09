@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useImperativeHandle, useState, type Ref } from "react";
 import type { TipoTratamento } from "@/lib/certificado";
 import type { Comunicado } from "@/lib/comunicado";
 import type { MadeireiraSalva } from "@/lib/madeireirasDb";
@@ -31,6 +31,8 @@ interface Props {
   comunicado: Comunicado | null;
   onToast: (msg: string) => void;
   onPadraoSalvo: (padrao: PadraoRelatorio) => void;
+  /** Botão "Copiar relatório" do topo da página: copia a mesma linha deste quadro. */
+  ref?: Ref<{ copiar: () => void }>;
 }
 
 /**
@@ -38,7 +40,7 @@ interface Props {
  * RT e volume da câmara não estão na curva: são digitados uma vez e ficam
  * salvos na empresa (gravados ao copiar a linha).
  */
-export function LinhaRelatorioCard({ senha, empresa, valores, tipo, camara, comunicado, onToast, onPadraoSalvo }: Props) {
+export function LinhaRelatorioCard({ senha, empresa, valores, tipo, camara, comunicado, onToast, onPadraoSalvo, ref }: Props) {
   const salvo = empresa.relatorio ?? {};
   // Padrão das linhas já lançadas na planilha de relatório da empresa (objetivo, formatos, processo, RT...).
   const estilo = empresa.estilo ?? null;
@@ -98,6 +100,8 @@ export function LinhaRelatorioCard({ senha, empresa, valores, tipo, camara, comu
       `Linha copiada! Cole na coluna A da próxima linha vazia da aba TÉRMICO (${empresa.modalidade === "Credenciada" ? "A–Z" : "A–X"}).`
     );
   }
+
+  useImperativeHandle(ref, () => ({ copiar: () => void copiar() }));
 
   return (
     <section>

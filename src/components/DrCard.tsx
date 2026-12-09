@@ -4,6 +4,7 @@ import type { TipoTratamento } from "@/lib/certificado";
 import type { Curva } from "@/lib/curvas/tipos";
 import type { MadeireiraSalva } from "@/lib/madeireirasDb";
 import type { ValoresCertificado } from "@/lib/modelos";
+import { useImperativeHandle, type Ref } from "react";
 import { horaFmt } from "@/lib/util";
 
 interface Props {
@@ -12,6 +13,8 @@ interface Props {
   tipo: TipoTratamento;
   curva: Curva | null;
   onToast: (msg: string) => void;
+  /** Botão "Copiar DR" do topo da página: copia o primeiro quadro (fim do tratamento / fim da secagem). */
+  ref?: Ref<{ copiar: () => void }>;
 }
 
 interface Bloco {
@@ -25,10 +28,9 @@ interface Bloco {
  * vai só o que se digita — a data e o horário do fim (o mesmo do certificado). Pinustan tem
  * duas abas: DADOS KD (fim da secagem) e DADOS HT (início e fim da janela HT, "#" no SV580).
  */
-export function DrCard({ empresa, valores, tipo, curva, onToast }: Props) {
+export function DrCard({ empresa, valores, tipo, curva, onToast, ref }: Props) {
   const dr = empresa.estilo?.dr;
   const temDR = empresa.config?.temDR ?? !!dr;
-  if (!temDR) return null;
 
   const aba = (nome: RegExp) => dr?.abas.find((a) => nome.test(a.aba));
   const kdHt = empresa.config?.drKdHt ?? (!!aba(/KD/i) && !!aba(/HT/i));
@@ -71,6 +73,9 @@ export function DrCard({ empresa, valores, tipo, curva, onToast }: Props) {
       onToast("Não foi possível copiar. Permita o acesso à área de transferência e tente de novo.");
     }
   }
+
+  useImperativeHandle(ref, () => ({ copiar: () => void (blocos[0] && copiar(blocos[0])) }));
+  if (!temDR) return null;
 
   return (
     <section style={{ marginTop: 22 }}>
