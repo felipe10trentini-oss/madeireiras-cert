@@ -230,12 +230,21 @@ export function Programacoes({ senha, sair, sessao }: Props) {
 
   /** Pasta de destino: <empresa>/<pasta das programações>/<ano>, criando o que faltar (menos a da empresa). */
   async function destino(raiz: Pasta, m: ModeloProgramacao): Promise<{ dir: Pasta; caminho: string }> {
-    let dir: PastaComSub;
-    try {
-      dir = await (raiz as PastaComSub).getDirectoryHandle(m.chave);
-    } catch {
-      throw new Error(`Pasta “${m.chave}” não encontrada na pasta escolhida (escolha a “Madeireiras 2”).`);
+    const r = raiz as PastaComSub;
+    const sub = async (d: PastaComSub, nome: string) => {
+      try {
+        return await d.getDirectoryHandle(nome);
+      } catch {
+        return null;
+      }
+    };
+    // a "Madeireiras 2" (normal), a pasta acima dela, ou a própria pasta da empresa
+    let dir: PastaComSub | null = (await sub(r, m.chave)) ?? (r.name === m.chave ? r : null);
+    if (!dir) {
+      const m2 = await sub(r, "Madeireiras 2");
+      if (m2) dir = await sub(m2, m.chave);
     }
+    if (!dir) throw new Error(`pasta “${m.chave}” não encontrada dentro de “${raiz.name}”. Clique em “Trocar pasta” e escolha a “Madeireiras 2”.`);
     const partes = [...m.pasta.split("/").filter(Boolean), ...(m.porAno ? [String(ano)] : [])];
     for (const p of partes) dir = await dir.getDirectoryHandle(p, { create: true });
     return { dir, caminho: [m.chave, ...partes].join("/") };
@@ -393,9 +402,29 @@ export function Programacoes({ senha, sair, sessao }: Props) {
             {!pastaSuportada()
               ? "Para salvar nas pastas, use o Chrome ou o Edge."
               : pasta?.ok
-                ? `Pasta: ${pasta.p.name}`
+                ? `Salvando em: ${pasta.p.name}`
                 : "Ao gerar, o site pede a pasta “Madeireiras 2” e salva em <empresa>/Programação…/<ano>."}
           </span>
+          {pastaSuportada() && (
+            <button
+              type="button"
+              className="btn btn-sm"
+              disabled={!!ocupado}
+              onClick={async () => {
+                try {
+                  const p = await escolherPasta();
+                  if (p) {
+                    setPasta({ p, ok: true });
+                    setToast(`Pasta escolhida: ${p.name}`);
+                  }
+                } catch {
+                  // cancelou
+                }
+              }}
+            >
+              {pasta ? "Trocar pasta" : "Escolher pasta"}
+            </button>
+          )}
           {podeCadastrar && (
             <label className="btn btn-sm" style={{ cursor: "pointer" }}>
               {ocupado === "importar" ? "Importando…" : "Importar cadastro (.json)"}
