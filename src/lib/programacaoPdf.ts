@@ -377,7 +377,7 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
       const junto = prox?.t === "tab" ? 110 : prox?.t === "img" ? 170 : TAM * ENTRE * 3;
       if (titulo && !cabe(junto + (principal ? 16 : 0))) novaPagina();
       // registro do MAPA: em destaque
-      if (/^registro\s+mapa/i.test(texto)) {
+      if (/^registro\s+m\.?\s*a\.?\s*p\.?\s*a\b/i.test(texto)) {
         const t = limpa(texto.replace(/\s+/g, " "));
         const wt = fb.widthOfTextAtSize(t, 10.5);
         garantir(30);
