@@ -8,6 +8,7 @@ const ABAS = [
   { href: "/documentos", nome: "Desdobrado / Consolidado" },
   { href: "/declaracoes", nome: "Declarações" },
   { href: "/comunicados", nome: "Comunicados" },
+  { href: "/programacoes", nome: "Programações" },
   { href: "/madeireiras", nome: "Cadastros" },
   { href: "/controladoria", nome: "Controladoria" },
 ];
