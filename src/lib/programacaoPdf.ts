@@ -11,8 +11,14 @@ const A4 = { w: 595.28, h: 841.89 };
 const ME = 62; // margem esquerda
 const MD = 48; // margem direita
 const LARG = A4.w - ME - MD;
-const PRETO = rgb(0, 0, 0);
-const CINZA = rgb(0.35, 0.35, 0.35);
+// Visual: verde escuro de destaque, texto grafite, linhas claras
+const PRETO = rgb(0.13, 0.15, 0.17);
+const CINZA = rgb(0.42, 0.45, 0.48);
+const COR = rgb(0.09, 0.36, 0.27); // verde floresta
+const COR_CLARA = rgb(0.92, 0.96, 0.94);
+const LINHA = rgb(0.78, 0.82, 0.8);
+const ZEBRA = rgb(0.97, 0.98, 0.975);
+const BRANCO = rgb(1, 1, 1);
 const TAM = 10.5;
 const ENTRE = 1.38; // altura da linha / tamanho
 
@@ -109,7 +115,7 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
       .filter((s) => s && !/^_+$/.test(s));
     if (partes.length) {
       const tamNome = cabeTam(partes[0], fb, 12.5, largT);
-      escrever(partes[0], x, yy, tamNome, fb);
+      escrever(partes[0], x, yy, tamNome, fb, COR);
       yy += tamNome * 1.3;
     }
     const resto = partes.slice(1);
@@ -117,16 +123,16 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
     for (let i = 0; i < resto.length; i += 2) {
       const [a, b] = [resto[i], resto[i + 1]];
       if (b == null) {
-        escrever(a, x, yy, cabeTam(a, fr, 9, largT), fr);
+        escrever(a, x, yy, cabeTam(a, fr, 8.5, largT), fr, CINZA);
       } else {
-        escrever(a, x, yy, cabeTam(a, fr, 9, col - 6), fr);
-        escrever(b, x + col, yy, cabeTam(b, fr, 9, largT - col), fr);
+        escrever(a, x, yy, cabeTam(a, fr, 8.5, col - 6), fr, CINZA);
+        escrever(b, x + col, yy, cabeTam(b, fr, 8.5, largT - col), fr, CINZA);
       }
-      yy += 9 * 1.25;
+      yy += 8.5 * 1.3;
     }
     const base = Math.max(topo + hLogo, yy) + 6;
-    pg.drawLine({ start: { x: ME - 10, y: A4.h - base }, end: { x: A4.w - MD + 6, y: A4.h - base }, thickness: 0.8, color: PRETO });
-    y = base + 16;
+    pg.drawRectangle({ x: ME - 10, y: A4.h - base - 2.5, width: LARG + 16, height: 2.5, color: COR });
+    y = base + 18;
   }
   /** Tamanho da letra para o texto caber na largura (diminui até 6,5 pt). */
   const cabeTam = (s: string, f: PDFFont, tam: number, larg: number) => {
@@ -137,6 +143,7 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
 
   function novaPagina() {
     pg = doc.addPage([A4.w, A4.h]);
+    pg.drawRectangle({ x: 0, y: A4.h - 8, width: A4.w, height: 8, color: COR });
     paginas.push(pg);
     timbre();
   }
@@ -187,7 +194,8 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
     return linhas;
   }
 
-  function paragrafo(runs: Run[], o: { recuo: number; primeira: number; rotulo?: string | null; centro?: boolean; direita?: boolean; just?: boolean; tam?: number; antes?: number }) {
+  function paragrafo(runs: Run[], o: { recuo: number; primeira: number; rotulo?: string | null; centro?: boolean; direita?: boolean; just?: boolean; tam?: number; antes?: number; cor?: ReturnType<typeof rgb> }) {
+    const cor = o.cor ?? PRETO;
     const tam = o.tam ?? TAM;
     const lh = tam * ENTRE;
     const x0 = ME + Math.max(0, o.recuo * k);
@@ -200,7 +208,7 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
     y += o.antes ?? 0;
     ls.forEach((l, i) => {
       if (!cabe(lh)) novaPagina();
-      if (i === 0 && o.rotulo) escrever(limpa(o.rotulo), x0, y, tam, negRot ? fb : fr);
+      if (i === 0 && o.rotulo) escrever(limpa(o.rotulo), x0, y, tam, negRot ? fb : fr, o.cor ?? (negRot ? COR : PRETO));
       const espaco = fr.widthOfTextAtSize(" ", tam);
       const wLinha = l.reduce((s, p, j) => s + largP(p, tam) + (j && p.esp ? espaco : 0), 0);
       const xIni = xTexto + (i === 0 ? prim : 0);
@@ -210,7 +218,7 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
       const just = o.just && i < ls.length - 1 && lacunas > 0 ? (disp - wLinha) / lacunas : 0;
       l.forEach((p, j) => {
         if (j && p.esp) x += espaco + (just > 0 && just < 12 ? just : 0);
-        escrever(p.t, x, y, tam, p.b ? fb : fr);
+        escrever(p.t, x, y, tam, p.b ? fb : fr, cor);
         x += largP(p, tam);
       });
       y += lh;
@@ -256,16 +264,21 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
         const linhas = c.cont ? [] : limpa(texto(r, ci)).split("\n").flatMap((par) => quebrar(par, f, tam, w - 8));
         return { x, w, f, linhas, centro: c.centro ?? false };
       });
-      const h = Math.max(lh + 6, ...cels.map((c) => c.linhas.length * lh + 6));
+      const h = Math.max(lh + 8, ...cels.map((c) => c.linhas.length * lh + 8));
       return { cels, h };
     };
     const cab = desenhaLinha(0);
-    const pintar = (ln: ReturnType<typeof desenhaLinha>) => {
+    const pintar = (ln: ReturnType<typeof desenhaLinha>, r: number) => {
+      const ehCab = r === 0;
+      const total = /^total/i.test(b.linhas[r]?.[0]?.texto ?? "");
+      const fundo = ehCab ? COR : total ? COR_CLARA : r % 2 === 0 ? ZEBRA : undefined;
       for (const c of ln.cels) {
-        pg.drawRectangle({ x: c.x, y: A4.h - y - ln.h, width: c.w, height: ln.h, borderColor: PRETO, borderWidth: 0.6 });
+        pg.drawRectangle({ x: c.x, y: A4.h - y - ln.h, width: c.w, height: ln.h, color: fundo, borderColor: ehCab ? COR : LINHA, borderWidth: 0.5 });
         c.linhas.forEach((t, i) => {
-          const wt = c.f.widthOfTextAtSize(t, tam);
-          escrever(t, c.centro ? c.x + (c.w - wt) / 2 : c.x + 4, y + 3.5 + i * lh, tam, c.f);
+          const f = total ? fb : c.f;
+          const wt = f.widthOfTextAtSize(t, tam);
+          const dy = (ln.h - c.linhas.length * lh) / 2;
+          escrever(t, c.centro || ehCab ? c.x + (c.w - wt) / 2 : c.x + 5, y + dy + 1 + i * lh, tam, f, ehCab ? BRANCO : total ? COR : PRETO);
         });
       }
       y += ln.h;
@@ -275,9 +288,9 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
       const ln = r === 0 ? cab : desenhaLinha(r);
       if (!cabe(ln.h)) {
         novaPagina();
-        if (r > 0 && b.editaveis.length) pintar(cab); // repete o cabeçalho do cronograma
+        if (r > 0 && b.editaveis.length) pintar(cab, 0); // repete o cabeçalho do cronograma
       }
-      pintar(ln);
+      pintar(ln, r);
     }
     y += 8;
   }
@@ -299,20 +312,91 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
   // ---------- corpo ----------
   novaPagina();
   const blocos = m.blocos;
+  let secaoVista = false;
+  const runsDe = (b: Extract<(typeof blocos)[number], { t: "p" }>) => {
+    const val = b.varia ? valores[b.id] : undefined;
+    return val != null && val !== textoRuns(b.runs) ? [{ t: val, b: b.runs.length > 0 && b.runs.every((r) => r.b || !r.t.trim()) }] : b.runs;
+  };
   for (let i = 0; i < blocos.length; i++) {
     const b = blocos[i];
+    // título do documento (parágrafos centralizados antes da 1ª seção): faixa clara com o título e a REF
+    if (!secaoVista && b.t === "p" && b.centro && textoRuns(b.runs).trim()) {
+      const grupo: string[] = [];
+      let j = i;
+      for (; j < blocos.length; j++) {
+        const q = blocos[j];
+        if (q.t === "vazio") continue;
+        if (q.t !== "p" || !q.centro) break;
+        const t = textoRuns(runsDe(q)).replace(/\s+/g, " ").trim();
+        if (t) grupo.push(limpa(t));
+      }
+      const refs = grupo.filter((t) => /^ref\b/i.test(t));
+      const tits = grupo.filter((t) => !/^ref\b/i.test(t));
+      const lTit = tits.flatMap((t) => quebrar(t, fb, 12, LARG - 40));
+      const hBox = 18 + lTit.length * 16 + (refs.length ? 26 : 0) + 6;
+      garantir(hBox + 10);
+      pg.drawRectangle({ x: ME, y: A4.h - y - hBox, width: LARG, height: hBox, color: COR_CLARA });
+      pg.drawRectangle({ x: ME, y: A4.h - y - hBox, width: 3.5, height: hBox, color: COR });
+      let yy = y + 14;
+      for (const t of lTit) {
+        escrever(t, ME + (LARG - fb.widthOfTextAtSize(t, 12)) / 2, yy, 12, fb, COR);
+        yy += 16;
+      }
+      for (const t of refs) {
+        const wt = fb.widthOfTextAtSize(t, 10);
+        const xP = ME + (LARG - wt) / 2 - 12;
+        pg.drawRectangle({ x: xP, y: A4.h - yy - 19, width: wt + 24, height: 19, color: COR });
+        escrever(t, xP + 12, yy + 4.5, 10, fb, BRANCO);
+        yy += 26;
+      }
+      y += hBox + 14;
+      i = j - 1;
+      continue;
+    }
     if (b.t === "vazio") {
       y += TAM * 0.7;
       continue;
     }
     if (b.t === "p") {
-      const val = b.varia ? valores[b.id] : undefined;
-      const runs = val != null && val !== textoRuns(b.runs) ? [{ t: val, b: b.runs.length > 0 && b.runs.every((r) => r.b || !r.t.trim()) }] : b.runs;
+      const runs = runsDe(b);
       const texto = textoRuns(runs).trim();
+      const todoNegrito = runs.length > 0 && runs.every((r) => r.b || !r.t.trim());
+      const maiusc = /[A-ZÀ-Ú]/.test(texto) && texto === texto.toUpperCase();
       // título de seção: não fica sozinho no pé da página
-      const titulo = texto.length < 110 && (texto === texto.toUpperCase() || runs.every((r) => r.b || !r.t.trim()));
-      if (titulo && !cabe(TAM * ENTRE * 3)) novaPagina();
-      paragrafo(runs, { recuo: b.recuo ?? 0, primeira: b.primeira ?? 0, rotulo: b.rotulo, centro: b.centro, direita: b.direita, just: b.just, antes: titulo ? 2 : 0 });
+      const titulo = !!texto && texto.length < 110 && (maiusc || todoNegrito);
+      // seção principal: "1." / "2)" / "1. LOCAL…", em maiúsculas ou negrito, sem ser centralizado
+      const rot = (b.rotulo ?? "").trim();
+      const principal =
+        titulo && !b.centro && !/^registro/i.test(texto) &&
+        (/^\d+[.)]?$/.test(rot) || (!rot && /^\d+[.)]\s/.test(texto)) || (!rot && maiusc && todoNegrito && (b.recuo ?? 0) < 20 && !/:/.test(texto)));
+      const sub = titulo && !principal && !b.centro && (/^\d+\.\d+/.test(rot) || /^\d+\.\d+/.test(texto));
+      if (principal) secaoVista = true;
+      // título junto do que vem depois (tabela ou imagem não ficam sozinhas na outra página)
+      let prox = blocos[i + 1];
+      for (let j = i + 1; prox && prox.t === "vazio"; j++) prox = blocos[j + 1];
+      const junto = prox?.t === "tab" ? 110 : prox?.t === "img" ? 170 : TAM * ENTRE * 3;
+      if (titulo && !cabe(junto + (principal ? 16 : 0))) novaPagina();
+      // registro do MAPA: em destaque
+      if (/^registro\s+mapa/i.test(texto)) {
+        const t = limpa(texto.replace(/\s+/g, " "));
+        const wt = fb.widthOfTextAtSize(t, 10.5);
+        garantir(30);
+        y += 6;
+        pg.drawRectangle({ x: ME, y: A4.h - y - 22, width: wt + 28, height: 22, color: COR_CLARA, borderColor: COR, borderWidth: 0.8 });
+        escrever(t, ME + 14, y + 6, 10.5, fb, COR);
+        y += 30;
+        continue;
+      }
+      if (principal) {
+        y += 6;
+        paragrafo(runs.map((r) => ({ ...r, b: true })), { recuo: Math.min(b.recuo ?? 0, 0), primeira: 0, rotulo: b.rotulo, tam: 11.5, cor: COR });
+        pg.drawLine({ start: { x: ME, y: A4.h - y + 4 }, end: { x: ME + LARG, y: A4.h - y + 4 }, thickness: 0.6, color: LINHA });
+        y += 5;
+      } else if (sub) {
+        paragrafo(runs.map((r) => ({ ...r, b: true })), { recuo: b.recuo ?? 0, primeira: 0, rotulo: b.rotulo, cor: COR, antes: 3 });
+      } else {
+        paragrafo(runs, { recuo: b.recuo ?? 0, primeira: b.primeira ?? 0, rotulo: b.rotulo, centro: b.centro, direita: b.direita, just: b.just, antes: titulo ? 2 : 0 });
+      }
       continue;
     }
     if (b.t === "img") {
@@ -332,7 +416,8 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
       }
       const x = b.centro === false ? ME : ME + (LARG - w) / 2;
       pg.drawImage(im, { x, y: A4.h - y - h, width: w, height: h });
-      y += h + 6;
+      pg.drawRectangle({ x, y: A4.h - y - h, width: w, height: h, borderColor: LINHA, borderWidth: 0.5 });
+      y += h + 8;
       continue;
     }
     if (b.t === "tab") tabela(b, (r, c) => valores[`${b.id}:${r}:${c}`] ?? b.linhas[r][c]?.texto ?? "");
@@ -347,12 +432,16 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
       const t = limpa(r.t);
       const f = r.b ? fb : fr;
       const tam = cabeTam(t, f, 8, LARG + 20);
-      p.drawText(t, { x: (A4.w - f.widthOfTextAtSize(t, tam)) / 2, y: 44 + (todos.length - 1 - j) * 10, size: tam, font: f, color: PRETO });
+      p.drawText(t, { x: (A4.w - f.widthOfTextAtSize(t, tam)) / 2, y: 44 + (todos.length - 1 - j) * 10, size: tam, font: f, color: r.b ? COR : CINZA });
     });
-    p.drawLine({ start: { x: ME - 10, y: 36 }, end: { x: A4.w - MD + 6, y: 36 }, thickness: 0.8, color: PRETO });
-    const dir = paginas.length > 1 ? `${gerado} · página ${i + 1} de ${paginas.length}` : gerado;
+    p.drawLine({ start: { x: ME - 10, y: 36 }, end: { x: A4.w - MD + 6, y: 36 }, thickness: 0.5, color: LINHA });
     p.drawText(limpa(nomePdf), { x: ME - 10, y: 24, size: 7, font: fr, color: CINZA });
-    p.drawText(dir, { x: A4.w - MD + 6 - fr.widthOfTextAtSize(dir, 7), y: 24, size: 7, font: fr, color: CINZA });
+    const pag = `${i + 1} / ${paginas.length}`;
+    const wPag = fb.widthOfTextAtSize(pag, 7.5) + 12;
+    const xPag = A4.w - MD + 6 - wPag;
+    p.drawRectangle({ x: xPag, y: 20.5, width: wPag, height: 12, color: COR });
+    p.drawText(pag, { x: xPag + 6, y: 24, size: 7.5, font: fb, color: BRANCO });
+    p.drawText(gerado, { x: xPag - 8 - fr.widthOfTextAtSize(gerado, 7), y: 24, size: 7, font: fr, color: CINZA });
   });
   return doc.save();
 }
