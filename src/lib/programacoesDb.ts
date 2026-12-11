@@ -1,6 +1,9 @@
 // Armazenamento das programações na pasta privada "declaracoes" do Supabase (fora do repositório, que é
-// público): "programacoes/indice.json" (os modelos sem as imagens), "programacoes/modelos/<empresa>.json"
-// (o modelo completo, com logo e mapa) e "programacoes/meses/<ano>-<mês>.json" (as quantidades do mês).
+// público). Um arquivo por empresa, sem lista compartilhada (duas gravações seguidas numa lista única se
+// atropelavam quando o armazenamento devolvia uma cópia antiga):
+//   programacoes/resumos/<empresa>.json   o modelo sem as imagens (a lista da tela)
+//   programacoes/modelos/<empresa>.json   o modelo completo, com logo e mapas
+//   programacoes/meses/<ano>-<mês>/<empresa>.json   o que foi gravado no mês
 // Só no servidor.
 import { getSupabaseServerClient } from "./supabaseServer";
 import { arquivoModelo, INICIO, mesAnterior, type DadosMes, type MesEmpresa, type ModeloProgramacao, type ResumoModelo } from "./programacao";
@@ -20,34 +23,51 @@ async function lerJson<T>(caminho: string): Promise<T | null> {
 }
 
 async function gravarJson(caminho: string, v: unknown): Promise<void> {
-  const up = await pasta().upload(caminho, Buffer.from(JSON.stringify(v)), { contentType: JSON_T, upsert: true });
+  // sem cache: a leitura logo depois tem que ver o que acabou de ser gravado
+  const up = await pasta().upload(caminho, Buffer.from(JSON.stringify(v)), { contentType: JSON_T, upsert: true, cacheControl: "0" });
   if (up.error) throw up.error;
 }
 
-const caminhoMes = (ano: number, mes: number) => `programacoes/meses/${ano}-${pad2(mes)}.json`;
+/** Todos os .json de uma pasta, lidos em paralelo. */
+async function lerPasta<T>(dir: string): Promise<T[]> {
+  const nomes: string[] = [];
+  for (let offset = 0; ; offset += 1000) {
+    const { data, error } = await pasta().list(dir, { limit: 1000, offset });
+    if (error) throw error;
+    nomes.push(...(data ?? []).map((a) => a.name).filter((n) => n.endsWith(".json")));
+    if (!data || data.length < 1000) break;
+  }
+  const lidos = await Promise.all(nomes.map((n) => lerJson<T>(`${dir}/${n}`)));
+  return lidos.filter((x): x is NonNullable<typeof x> => x != null) as T[];
+}
+
+const dirMes = (ano: number, mes: number) => `programacoes/meses/${ano}-${pad2(mes)}`;
 
 export async function lerIndice(): Promise<ResumoModelo[]> {
-  // Só a versão 2 (documento completo); a importação antiga (resumo por câmara) fica de fora.
-  return ((await lerJson<ResumoModelo[]>("programacoes/indice.json")) ?? []).filter((r) => r.versao === 2);
+  const lista = (await lerPasta<ResumoModelo>("programacoes/resumos")).filter((r) => r.versao === 2);
+  return lista.sort((a, b) => a.chave.localeCompare(b.chave, "pt-BR"));
 }
 
 export async function lerModelo(chave: string): Promise<ModeloProgramacao | null> {
   return lerJson<ModeloProgramacao>(`programacoes/modelos/${arquivoModelo(chave)}`);
 }
 
-/** Grava o modelo completo e atualiza o índice (a mesma chave é trocada). */
+/** Grava o modelo completo e o resumo (a mesma empresa é trocada). */
 export async function gravarModelo(m: ModeloProgramacao): Promise<void> {
   await gravarJson(`programacoes/modelos/${arquivoModelo(m.chave)}`, m);
   const { imagens: _, ...resumo } = m;
   void _;
-  const indice = (await lerIndice()).filter((r) => r.chave !== m.chave && r.versao === 2);
-  indice.push(resumo as ResumoModelo);
-  indice.sort((a, b) => a.chave.localeCompare(b.chave, "pt-BR"));
-  await gravarJson("programacoes/indice.json", indice);
+  await gravarJson(`programacoes/resumos/${arquivoModelo(m.chave)}`, resumo);
 }
 
 export async function lerMes(ano: number, mes: number): Promise<DadosMes> {
-  return (await lerJson<DadosMes>(caminhoMes(ano, mes))) ?? {};
+  const out: DadosMes = {};
+  for (const v of await lerPasta<MesEmpresa & { chave?: string }>(dirMes(ano, mes))) {
+    if (!v.chave) continue;
+    const { chave, ...resto } = v;
+    out[chave] = resto;
+  }
+  return out;
 }
 
 /**
@@ -68,9 +88,7 @@ export async function lerAnterior(ano: number, mes: number): Promise<DadosMes> {
   return out;
 }
 
-/** Troca os valores de uma empresa no mês (lê o arquivo do mês na hora, para não perder o que outro gravou). */
+/** Grava os valores de uma empresa no mês (arquivo só dela). */
 export async function gravarMesEmpresa(ano: number, mes: number, chave: string, v: MesEmpresa): Promise<void> {
-  const atual = await lerMes(ano, mes);
-  atual[chave] = { ...atual[chave], ...v };
-  await gravarJson(caminhoMes(ano, mes), atual);
+  await gravarJson(`${dirMes(ano, mes)}/${arquivoModelo(chave)}`, { chave, ...v });
 }
