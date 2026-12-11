@@ -180,13 +180,14 @@ export async function atualizarExcelDaPasta(arq: Arquivo, mudar: (bytes: Uint8Ar
 }
 
 /** Salva o PDF na pasta. Não sobrescreve: um arquivo com o mesmo nome fica como está ("existe"). */
-export async function salvarNaPasta(dir: Pasta, nome: string, bytes: Uint8Array): Promise<"salvo" | "existe"> {
-  try {
-    await dir.getFileHandle(nome);
-    return "existe";
-  } catch {
-    // não existe: cria
-  }
+export async function salvarNaPasta(dir: Pasta, nome: string, bytes: Uint8Array, substituir = false): Promise<"salvo" | "existe"> {
+  if (!substituir)
+    try {
+      await dir.getFileHandle(nome);
+      return "existe";
+    } catch {
+      // não existe: cria
+    }
   const arq = await dir.getFileHandle(nome, { create: true });
   if (!arq.createWritable) throw new Error("Este navegador não grava na pasta.");
   const w = await arq.createWritable();

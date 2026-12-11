@@ -159,16 +159,18 @@ export function Programacoes({ senha, sair, sessao }: Props) {
     });
   }
 
+  /** Salvar: grava o mês (conferido) e já gera o PDF direto na pasta da empresa (troca o do mesmo mês). */
   async function salvar(m: ResumoModelo) {
     setOcupado(m.chave);
     try {
       await gravar(m);
-      setToast(`${m.chave}: ${MESES[mes - 1]} conferido.`);
     } catch (e) {
-      setToast(e instanceof Error ? e.message : "Não foi possível gravar.");
-    } finally {
       setOcupado(null);
+      return setToast(e instanceof Error ? e.message : "Não foi possível gravar.");
     }
+    setOcupado(null);
+    if (!pastaSuportada()) return setToast(`${m.chave}: ${MESES[mes - 1]} conferido. Para salvar o PDF na pasta, abra o site no Chrome ou no Edge.`);
+    await gerarTodas(m, true);
   }
 
   async function repetirPendentes() {
@@ -239,7 +241,7 @@ export function Programacoes({ senha, sair, sessao }: Props) {
     return { dir, caminho: [m.chave, ...partes].join("/") };
   }
 
-  async function gerarTodas(soEsta?: ResumoModelo) {
+  async function gerarTodas(soEsta?: ResumoModelo, substituir = false) {
     if (!pastaSuportada()) return setToast("Para salvar nas pastas, abra o site no Chrome ou no Edge.");
     const alvo = soEsta ? [soEsta] : (modelos ?? []).filter((m) => doMes[m.chave]?.conferido && !doMes[m.chave]?.gerado);
     if (!alvo.length) return setToast("Nenhuma programação conferida esperando o PDF. Confira (ou repita) as empresas primeiro.");
@@ -249,20 +251,24 @@ export function Programacoes({ senha, sair, sessao }: Props) {
     const falhas: string[] = [];
     const existentes: string[] = [];
     let salvos = 0;
+    let ultimo = "";
     for (const m of alvo) {
       try {
         const { bytes, nome, modelo } = await pdfDe(m.chave);
         const { dir, caminho } = await destino(raiz, modelo);
-        const r = await salvarNaPasta(dir, nome, bytes);
+        const r = await salvarNaPasta(dir, nome, bytes, substituir);
         if (r === "existe") existentes.push(`${caminho}/${nome}`);
-        else salvos++;
+        else {
+          salvos++;
+          ultimo = `${caminho}/${nome}`;
+        }
         await gravar(m, { gerado: true });
       } catch (e) {
         falhas.push(`${m.chave}: ${e instanceof Error ? e.message : "erro"}`);
       }
     }
     setOcupado(null);
-    const partes = [`${salvos} PDF(s) salvos nas pastas.`];
+    const partes = [soEsta && salvos === 1 ? `PDF salvo em ${ultimo}.` : `${salvos} PDF(s) salvos nas pastas.`];
     if (existentes.length) partes.push(`${existentes.length} já existia(m) e ficaram como estavam (apague o antigo para gerar de novo): ${existentes.slice(0, 3).join("; ")}${existentes.length > 3 ? "…" : ""}`);
     if (falhas.length) partes.push(`Falharam: ${falhas.slice(0, 4).join("; ")}${falhas.length > 4 ? "…" : ""}`);
     setToast(partes.join(" "));
@@ -547,10 +553,7 @@ export function Programacoes({ senha, sair, sessao }: Props) {
                       ))}
                       <div className="actions" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                         <button type="button" className="btn primary btn-sm" disabled={!!ocupado} onClick={() => void salvar(m)}>
-                          {editada ? "Salvar e marcar conferida" : s === "pendente" ? `Conferida (igual a ${rotAnt})` : "Salvar de novo"}
-                        </button>
-                        <button type="button" className="btn btn-sm" disabled={!!ocupado || editada} onClick={() => void gerarTodas(m)} title={editada ? "Salve antes de gerar" : undefined}>
-                          Gerar PDF e salvar na pasta
+                          {editada ? "Salvar e gerar PDF na pasta" : s === "pendente" ? `Conferida (igual a ${rotAnt}) e salvar PDF na pasta` : "Salvar e gerar PDF de novo"}
                         </button>
                         {editada && (
                           <button
