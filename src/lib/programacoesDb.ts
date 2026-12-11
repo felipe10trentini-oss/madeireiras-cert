@@ -27,7 +27,8 @@ async function gravarJson(caminho: string, v: unknown): Promise<void> {
 const caminhoMes = (ano: number, mes: number) => `programacoes/meses/${ano}-${pad2(mes)}.json`;
 
 export async function lerIndice(): Promise<ResumoModelo[]> {
-  return (await lerJson<ResumoModelo[]>("programacoes/indice.json")) ?? [];
+  // Só a versão 2 (documento completo); a importação antiga (resumo por câmara) fica de fora.
+  return ((await lerJson<ResumoModelo[]>("programacoes/indice.json")) ?? []).filter((r) => r.versao === 2);
 }
 
 export async function lerModelo(chave: string): Promise<ModeloProgramacao | null> {
@@ -37,10 +38,10 @@ export async function lerModelo(chave: string): Promise<ModeloProgramacao | null
 /** Grava o modelo completo e atualiza o índice (a mesma chave é trocada). */
 export async function gravarModelo(m: ModeloProgramacao): Promise<void> {
   await gravarJson(`programacoes/modelos/${arquivoModelo(m.chave)}`, m);
-  const { logo, mapa, ...resto } = m;
-  const resumo: ResumoModelo = { ...resto, temLogo: !!logo, temMapa: !!mapa };
-  const indice = (await lerIndice()).filter((r) => r.chave !== m.chave);
-  indice.push(resumo);
+  const { imagens: _, ...resumo } = m;
+  void _;
+  const indice = (await lerIndice()).filter((r) => r.chave !== m.chave && r.versao === 2);
+  indice.push(resumo as ResumoModelo);
   indice.sort((a, b) => a.chave.localeCompare(b.chave, "pt-BR"));
   await gravarJson("programacoes/indice.json", indice);
 }

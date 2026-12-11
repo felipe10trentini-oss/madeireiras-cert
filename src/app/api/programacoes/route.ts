@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { lerSessao, respostaNaoAutorizado } from "@/lib/auth";
-import { mesValido, type MesEmpresa, type ValorCamara } from "@/lib/programacao";
+import { mesValido, type MesEmpresa } from "@/lib/programacao";
 import { gravarMesEmpresa, lerAnterior, lerIndice, lerMes } from "@/lib/programacoesDb";
 
 export const runtime = "nodejs";
@@ -23,7 +23,7 @@ export async function GET(req: Request) {
   }
 }
 
-/** { ano, mes, chave, camaras: { "0.1": { quantidade, volumes?, ciclos? } }, conferido, gerado? } */
+/** { ano, mes, chave, valores: { "b12": "texto", "b20:3:2": "600 m³" }, conferido, gerado? } */
 export async function PUT(req: Request) {
   const sessao = lerSessao(req);
   if (!sessao) return respostaNaoAutorizado();
@@ -32,15 +32,14 @@ export async function PUT(req: Request) {
   const mes = Number(b?.mes);
   const chave = txt(b?.chave, 120);
   if (!mesValido(ano, mes) || !chave) return NextResponse.json({ error: "Dados incompletos." }, { status: 400 });
-  const camaras: Record<string, ValorCamara> = {};
-  if (b?.camaras && typeof b.camaras === "object") {
-    for (const [id, v] of Object.entries(b.camaras as Record<string, Record<string, unknown>>).slice(0, 200)) {
-      if (!/^\d{1,2}\.\d{1,2}$/.test(id) || !v) continue;
-      camaras[id] = { quantidade: txt(v.quantidade, 40), ...(v.volumes != null ? { volumes: txt(v.volumes, 120) } : {}), ...(v.ciclos != null ? { ciclos: txt(v.ciclos, 120) } : {}) };
+  const valores: Record<string, string> = {};
+  if (b?.valores && typeof b.valores === "object") {
+    for (const [id, v] of Object.entries(b.valores as Record<string, unknown>).slice(0, 400)) {
+      if (/^b\d{1,4}(:\d{1,3}:\d{1,2})?$/.test(id) && typeof v === "string") valores[id] = v.slice(0, 2000);
     }
   }
   const valor: MesEmpresa = {
-    camaras,
+    valores,
     conferido: b?.conferido === true,
     atualizado: new Date().toISOString(),
     por: sessao.nome,

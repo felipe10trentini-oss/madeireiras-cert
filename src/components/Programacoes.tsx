@@ -2,26 +2,25 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { baixarFontes, type FontesPdf } from "@/lib/declaracaoLgPdf";
-import type { MadeireiraSalva } from "@/lib/madeireirasDb";
 import { escolherPasta, pastaLembrada, pastaSuportada, permissao, salvarNaPasta, type Pasta } from "@/lib/pastaComunicados";
 import {
-  idCamara,
+  comMes,
   INICIO,
   limparModelo,
   m3Texto,
   MESES,
   nomeArquivo,
-  numeroDe,
+  partesEditaveis,
+  totaisDasTabelas,
   totalM3,
   valoresDoMes,
   type DadosMes,
   type ModeloProgramacao,
   type ResumoModelo,
-  type ValorCamara,
 } from "@/lib/programacao";
 import { gerarPdfProgramacao } from "@/lib/programacaoPdf";
 import { cabecalhoSenha, type SessaoCliente } from "@/lib/senhaEquipe";
-import { chaveRegMapa, pad2 } from "@/lib/util";
+import { pad2 } from "@/lib/util";
 
 interface Props {
   senha: string;
@@ -53,17 +52,14 @@ function baixar(bytes: Uint8Array, nome: string) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-const iguais = (a: ValorCamara | undefined, b: ValorCamara | undefined) =>
-  (a?.quantidade ?? "") === (b?.quantidade ?? "") && (a?.volumes ?? "") === (b?.volumes ?? "") && (a?.ciclos ?? "") === (b?.ciclos ?? "");
 
 export function Programacoes({ senha, sair, sessao }: Props) {
   const [{ ano, mes }, setMes] = useState(mesPadrao);
   const [modelos, setModelos] = useState<ResumoModelo[] | null>(null);
   const [doMes, setDoMes] = useState<DadosMes>({});
   const [anterior, setAnterior] = useState<DadosMes>({});
-  const [empresas, setEmpresas] = useState<MadeireiraSalva[]>([]);
   /** Edições ainda não gravadas: chave → câmara → valores. */
-  const [edicao, setEdicao] = useState<Record<string, Record<string, ValorCamara>>>({});
+  const [edicao, setEdicao] = useState<Record<string, Record<string, string>>>({});
   const [filtro, setFiltro] = useState<Filtro>("todas");
   const [busca, setBusca] = useState("");
   const [aberta, setAberta] = useState<string | null>(null);
@@ -107,9 +103,6 @@ export function Programacoes({ senha, sair, sessao }: Props) {
   }, [carregar]);
 
   useEffect(() => {
-    api("/api/madeireiras")
-      .then((d) => setEmpresas(d.empresas ?? []))
-      .catch(() => undefined);
     void pastaLembrada().then(async (p) => p && setPasta({ p, ok: (await permissao(p)) === "granted" }));
   }, [api]);
 
@@ -119,20 +112,11 @@ export function Programacoes({ senha, sair, sessao }: Props) {
     return () => clearTimeout(t);
   }, [toast]);
 
-  const razaoDe = useCallback(
-    (m: Pick<ModeloProgramacao, "regMapa">) => {
-      const k = chaveRegMapa(m.regMapa);
-      return (k && empresas.find((e) => chaveRegMapa(e.regMapa, e.uf) === k)?.razaoSocial) || null;
-    },
-    [empresas]
-  );
-
   /** Valores em vigor (gravado no mês → mês anterior → dezembro/2026) + a edição em curso. */
   const valores = useCallback(
     (m: ResumoModelo) => {
       const base = valoresDoMes(m, doMes[m.chave], anterior[m.chave]);
-      const ed = edicao[m.chave];
-      return ed ? Object.fromEntries(Object.entries(base).map(([id, v]) => [id, { ...v, ...(ed[id] ?? {}) }])) : base;
+      return { ...base, ...(edicao[m.chave] ?? {}) };
     },
     [doMes, anterior, edicao]
   );
@@ -157,16 +141,16 @@ export function Programacoes({ senha, sair, sessao }: Props) {
       geradas: ms.filter((m) => doMes[m.chave]?.gerado).length,
     };
   }, [modelos, doMes]);
-  const m3Mes = useMemo(() => (modelos ?? []).reduce((s, m) => s + totalM3(valores(m)), 0), [modelos, valores]);
-  const m3Ant = useMemo(() => (modelos ?? []).reduce((s, m) => s + totalM3(valoresAnteriores(m)), 0), [modelos, valoresAnteriores]);
+  const m3Mes = useMemo(() => (modelos ?? []).reduce((s, m) => s + totalM3(m, valores(m)), 0), [modelos, valores]);
+  const m3Ant = useMemo(() => (modelos ?? []).reduce((s, m) => s + totalM3(m, valoresAnteriores(m)), 0), [modelos, valoresAnteriores]);
 
-  function editar(chave: string, id: string, campo: keyof ValorCamara, v: string) {
-    setEdicao((e) => ({ ...e, [chave]: { ...(e[chave] ?? {}), [id]: { ...(e[chave]?.[id] ?? {}), [campo]: v } as ValorCamara } }));
+  function editar(chave: string, id: string, v: string) {
+    setEdicao((e) => ({ ...e, [chave]: { ...(e[chave] ?? {}), [id]: v } }));
   }
 
   async function gravar(m: ResumoModelo, o: { gerado?: boolean } = {}) {
     const v = valores(m);
-    const d = await api("/api/programacoes", { method: "PUT", body: JSON.stringify({ ano, mes, chave: m.chave, camaras: v, conferido: true, gerado: o.gerado }) });
+    const d = await api("/api/programacoes", { method: "PUT", body: JSON.stringify({ ano, mes, chave: m.chave, valores: v, conferido: true, gerado: o.gerado }) });
     setDoMes((x) => ({ ...x, [m.chave]: d.valor }));
     setEdicao((e) => {
       const { [m.chave]: _, ...resto } = e;
@@ -224,9 +208,9 @@ export function Programacoes({ senha, sair, sessao }: Props) {
 
   async function pdfDe(chave: string): Promise<{ bytes: Uint8Array; nome: string; modelo: ModeloProgramacao }> {
     const resumo = modelos!.find((m) => m.chave === chave)!;
-    const [{ modelo }, f] = await Promise.all([api(`/api/programacoes/modelo?chave=${encodeURIComponent(chave)}`), fontes ?? baixarFontes()]);
+    const [{ modelo }, f] = (await Promise.all([api(`/api/programacoes/modelo?chave=${encodeURIComponent(chave)}`), fontes ?? baixarFontes()])) as [{ modelo: ModeloProgramacao }, FontesPdf];
     if (!fontes) setFontes(f);
-    const bytes = await gerarPdfProgramacao({ modelo, ano, mes, valores: valores(resumo), razaoSocial: razaoDe(modelo) }, f);
+    const bytes = await gerarPdfProgramacao({ modelo, ano, mes, valores: valores(resumo) }, f);
     return { bytes, nome: nomeArquivo(modelo, ano, mes), modelo };
   }
 
@@ -466,8 +450,9 @@ export function Programacoes({ senha, sair, sessao }: Props) {
               const va = valoresAnteriores(m);
               const s = status(m);
               const editada = !!edicao[m.chave];
-              const mudou = Object.keys(v).some((id) => !iguais(v[id], va[id]));
-              const temVolumes = m.locais.some((l) => l.camaras.some((c) => c.volumes));
+              const mudou = Object.keys(v).some((id) => v[id] !== va[id]);
+              const grupos = aberta === m.chave ? partesEditaveis(m) : [];
+              const totais = aberta === m.chave ? totaisDasTabelas(m, v) : {};
               const aberto = aberta === m.chave;
               return [
                 <tr key={m.chave} style={{ cursor: "pointer" }} onClick={() => setAberta(aberto ? null : m.chave)}>
@@ -476,10 +461,10 @@ export function Programacoes({ senha, sair, sessao }: Props) {
                   </td>
                   <td className="mono">{m.regMapa}</td>
                   <td style={{ textAlign: "right" }} className="mono">
-                    {m3Texto(totalM3(va))}
+                    {m3Texto(totalM3(m, va))}
                   </td>
                   <td style={{ textAlign: "right", fontWeight: 600 }} className="mono">
-                    {m3Texto(totalM3(v))}
+                    {m3Texto(totalM3(m, v))}
                     {mudou && <span className="hint"> · alterado</span>}
                   </td>
                   <td>
@@ -502,54 +487,62 @@ export function Programacoes({ senha, sair, sessao }: Props) {
                 aberto && (
                   <tr key={`${m.chave}-det`}>
                     <td colSpan={6} style={{ whiteSpace: "normal", background: "var(--surface-2)" }}>
-                      {m.locais.map((l, li) => (
-                        <div key={li} style={{ marginBottom: 10 }}>
-                          {m.locais.length > 1 && <div style={{ fontWeight: 600, margin: "4px 0" }}>{l.nome || `Local ${li + 1}`}</div>}
-                          <table className="dados" style={{ background: "var(--surface)" }}>
-                            <thead>
-                              <tr>
-                                <th>Câmara</th>
-                                <th>Produto / tratamento</th>
-                                <th style={{ textAlign: "right" }}>{rotAnt}</th>
-                                <th>{rotMes} (m³)</th>
-                                {temVolumes && <th>Volumes/mês</th>}
-                                <th>Ciclos/mês</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {l.camaras.map((c, ci) => {
-                                const id = idCamara(li, ci);
-                                const atual = v[id];
-                                const antes = va[id];
-                                return (
-                                  <tr key={id}>
-                                    <td style={{ fontWeight: 600 }}>{c.camara}</td>
-                                    <td>{[c.produto, c.tratamento].filter(Boolean).join(" · ") || "–"}</td>
-                                    <td style={{ textAlign: "right" }} className="mono">
-                                      {antes?.quantidade || "–"}
-                                    </td>
-                                    <td>
-                                      <input
-                                        value={atual?.quantidade ?? ""}
-                                        onChange={(e) => editar(m.chave, id, "quantidade", e.target.value)}
-                                        inputMode="decimal"
-                                        aria-label={`${c.camara} ${rotMes}`}
-                                        style={{ maxWidth: 140, fontWeight: 600, borderColor: numeroDe(atual?.quantidade) == null && atual?.quantidade ? "var(--warn)" : undefined }}
-                                      />
-                                    </td>
-                                    {temVolumes && (
-                                      <td>
-                                        <input value={atual?.volumes ?? ""} onChange={(e) => editar(m.chave, id, "volumes", e.target.value)} aria-label={`${c.camara} volumes`} style={{ maxWidth: 140 }} />
-                                      </td>
-                                    )}
-                                    <td>
-                                      <input value={atual?.ciclos ?? ""} onChange={(e) => editar(m.chave, id, "ciclos", e.target.value)} aria-label={`${c.camara} ciclos`} style={{ maxWidth: 200 }} />
-                                    </td>
+                      {!grupos.length && <p className="hint">Este documento não tem partes marcadas para mudar por mês (só o mês do título).</p>}
+                      {grupos.map((g, gi) => (
+                        <div key={gi} style={{ marginBottom: 12 }}>
+                          <div style={{ fontWeight: 600, margin: "4px 0 6px" }}>{comMes(g.titulo, ano, mes) || "Cronograma"}</div>
+                          {g.tabela ? (
+                            <table className="dados" style={{ background: "var(--surface)" }}>
+                              <thead>
+                                <tr>
+                                  {g.tabela.linhas[0]?.map((c, ci) => (
+                                    <th key={ci}>{c.texto}</th>
+                                  ))}
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {g.tabela.linhas.slice(1).map((l, ri) => (
+                                  <tr key={ri}>
+                                    {l.map((c, ci) => {
+                                      const k = `${g.tabela!.id}:${ri + 1}:${ci}`;
+                                      if (!(k in v)) return <td key={ci} style={k in totais ? { fontWeight: 700 } : undefined}>{totais[k] ?? c.texto}</td>;
+                                      return (
+                                        <td key={ci}>
+                                          <input
+                                            value={v[k]}
+                                            onChange={(e) => editar(m.chave, k, e.target.value)}
+                                            aria-label={`${l[0]?.texto ?? ""} ${g.tabela!.linhas[0]?.[ci]?.texto ?? ""}`}
+                                            title={`${rotAnt}: ${va[k]}`}
+                                            style={{ maxWidth: 160, fontWeight: v[k] !== va[k] ? 700 : undefined }}
+                                          />
+                                          {v[k] !== va[k] && <div className="hint">antes: {va[k]}</div>}
+                                        </td>
+                                      );
+                                    })}
                                   </tr>
-                                );
-                              })}
-                            </tbody>
-                          </table>
+                                ))}
+                              </tbody>
+                            </table>
+                          ) : (
+                            <div style={{ display: "grid", gap: 6 }}>
+                              {g.partes.map((pt) => (
+                                <div key={pt.chave} style={{ display: "flex", gap: 8, alignItems: "baseline" }}>
+                                  <span className="mono" style={{ minWidth: 28 }}>
+                                    {pt.rotulo}
+                                  </span>
+                                  <div style={{ flex: 1 }}>
+                                    <input
+                                      value={v[pt.chave]}
+                                      onChange={(e) => editar(m.chave, pt.chave, e.target.value)}
+                                      aria-label={pt.original}
+                                      style={{ width: "100%", fontWeight: v[pt.chave] !== va[pt.chave] ? 700 : undefined }}
+                                    />
+                                    {v[pt.chave] !== va[pt.chave] && <div className="hint">antes: {va[pt.chave]}</div>}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       ))}
                       <div className="actions" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

@@ -20,9 +20,9 @@ export async function PUT(req: Request) {
   if (!podeAcessar(req, "madeireiras")) return respostaNaoAutorizado("Sem permissão para mudar o cadastro das programações.");
   const b = (await req.json().catch(() => null)) as { modelo?: unknown } | null;
   const modelo = limparModelo(b?.modelo);
-  if (!modelo) return NextResponse.json({ error: "Cadastro incompleto (empresa e locais)." }, { status: 400 });
-  const tam = (modelo.logo?.dados.length ?? 0) + (modelo.mapa?.dados.length ?? 0);
-  if (tam > 4 * 1024 * 1024) return NextResponse.json({ error: "Imagens muito grandes (máx. 3 MB)." }, { status: 413 });
+  if (!modelo) return NextResponse.json({ error: "Cadastro incompleto ou de versão antiga." }, { status: 400 });
+  const tam = Object.values(modelo.imagens).reduce((s, i) => s + i.dados.length, 0);
+  if (tam > 6 * 1024 * 1024) return NextResponse.json({ error: "Imagens muito grandes." }, { status: 413 });
   try {
     await gravarModelo(modelo);
     return NextResponse.json({ ok: true, chave: modelo.chave });
