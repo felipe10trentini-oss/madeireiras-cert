@@ -34,10 +34,21 @@ export function loteDoCodigo(ciclo: string): string {
   return ciclo.match(/^UR\d{2}0*(\d+)[A-Z]{2}\d{6}$/i)?.[1] ?? "";
 }
 
-type LinhaAba = { n: number; cel: Record<number, string> };
+export type LinhaAba = { n: number; cel: Record<number, string> };
+
+/** Abre o .xlsx: nomes das abas e os textos compartilhados, para ler abas com `linhasDaAba`. */
+export async function abrirXlsx(bytes: ArrayBuffer | Uint8Array) {
+  const zip = await JSZip.loadAsync(bytes);
+  const wb = (await zip.file("xl/workbook.xml")?.async("string")) ?? "";
+  const rels = (await zip.file("xl/_rels/workbook.xml.rels")?.async("string")) ?? "";
+  const abas = [...wb.matchAll(/<sheet [^>]*name="([^"]+)"[^>]*r:id="(\w+)"/g)].map((m) => ({ nome: desescapar(m[1]), id: m[2] }));
+  const sst = (await zip.file("xl/sharedStrings.xml")?.async("string")) ?? "";
+  const textos = [...sst.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => desescapar([...m[1].matchAll(/<t[^>]*>([^<]*)<\/t>/g)].map((t) => t[1]).join("")));
+  return { zip, rels, abas, textos };
+}
 
 /** Linhas de uma aba da planilha (célula por coluna, 1 = A). */
-async function linhasDaAba(zip: JSZip, rels: string, textos: string[], aba: { nome: string; id: string }): Promise<LinhaAba[]> {
+export async function linhasDaAba(zip: JSZip, rels: string, textos: string[], aba: { nome: string; id: string }): Promise<LinhaAba[]> {
   const alvo = rels.match(new RegExp(`Id="${aba.id}"[^>]*Target="([^"]+)"`))?.[1] ?? rels.match(new RegExp(`Target="([^"]+)"[^>]*Id="${aba.id}"`))?.[1];
   const xml = alvo ? await zip.file(`xl/${alvo.replace(/^\/?xl\//, "")}`)?.async("string") : null;
   if (!xml) throw new Error(`Não consegui abrir a aba ${aba.nome}.`);

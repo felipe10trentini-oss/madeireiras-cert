@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Barlow_Condensed, IBM_Plex_Mono, IBM_Plex_Sans } from "next/font/google";
+import { SoSistema } from "@/components/SoSistema";
 import { Topbar } from "@/components/Topbar";
 import "./globals.css";
 
@@ -31,12 +32,16 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="pt-BR" className={`${barlow.variable} ${plexSans.variable} ${plexMono.variable}`}>
       <body>
-        <Topbar />
+        <SoSistema>
+          <Topbar />
+        </SoSistema>
         <main>{children}</main>
-        <footer className="note">
-          MANN Tratamentos Fitossanitários · EXATA Ambiental — os PDFs são usados apenas para extrair os
-          dados e não ficam armazenados. Confira sempre o certificado antes de assinar no SEI.
-        </footer>
+        <SoSistema>
+          <footer className="note">
+            MANN Tratamentos Fitossanitários · EXATA Ambiental — os PDFs são usados apenas para extrair os
+            dados e não ficam armazenados. Confira sempre o certificado antes de assinar no SEI.
+          </footer>
+        </SoSistema>
       </body>
     </html>
   );

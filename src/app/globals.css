@@ -302,3 +302,9 @@ table.dados tbody tr:hover { background: var(--surface-2); }
 /* ---------- Prévia do Word da declaração (docx-preview) ---------- */
 .previa-word { padding: 0; overflow-x: auto; }
 .previa-word .docx-wrapper { background: var(--surface-2); padding: 16px; }
+
+/* ---------- Estoque das declarações ---------- */
+.tabela-estoque { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 12px; }
+.tabela-estoque th { text-align: left; font-size: 12px; color: var(--text-muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); }
+.tabela-estoque td { padding: 7px 8px; border-bottom: 1px solid var(--surface-2); vertical-align: middle; }
+.tabela-estoque .btn { padding: 4px 10px; font-size: 12px; }
