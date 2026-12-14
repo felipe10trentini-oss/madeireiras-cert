@@ -381,18 +381,34 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
     if (b.t === "p") {
       const runs = runsDe(b);
       const texto = textoRuns(runs).trim();
-      // linha de assinatura ("_____" e embaixo "Responsável Técnico/a"): bloco centralizado
-      const seg = blocos.slice(i + 1).find((q) => q.t !== "vazio");
-      if (/^_{5,}$/.test(texto) && seg?.t === "p" && /respons[áa]vel/i.test(textoRuns(seg.runs))) {
-        const rotulo = limpa(textoRuns(seg.runs).replace(/\s+/g, " ").trim()).toUpperCase();
-        garantir(60);
-        y += 30;
-        const wl = 190;
-        pg.drawLine({ start: { x: ME + (LARG - wl) / 2, y: A4.h - y }, end: { x: ME + (LARG + wl) / 2, y: A4.h - y }, thickness: 0.7, color: PRETO });
-        escrever(rotulo, ME + (LARG - fb.widthOfTextAtSize(rotulo, 8.5)) / 2, y + 4, 8.5, fb, PRETO);
-        y += 22;
-        i = blocos.indexOf(seg);
-        continue;
+      // linha de assinatura ("_____" e embaixo o nome / "Responsável Técnico" / CREA): bloco centralizado
+      if (/^_{5,}$/.test(texto)) {
+        const abaixo: string[] = [];
+        let j = i + 1;
+        while (j < blocos.length && abaixo.length < 4) {
+          const q = blocos[j];
+          if (q.t === "vazio") { if (abaixo.length) break; j++; continue; }
+          if (q.t !== "p" || q.rotulo) break;
+          const tq = limpa(textoRuns(q.runs).replace(/\s+/g, " ").trim());
+          if (!tq || tq.length > 70 || /^(registro|obs)/i.test(tq) || /_{5,}/.test(tq)) break;
+          abaixo.push(tq);
+          j++;
+        }
+        if (abaixo.length) {
+          garantir(50 + abaixo.length * 12);
+          y += 30;
+          const wl = 190;
+          pg.drawLine({ start: { x: ME + (LARG - wl) / 2, y: A4.h - y }, end: { x: ME + (LARG + wl) / 2, y: A4.h - y }, thickness: 0.7, color: PRETO });
+          y += 4;
+          abaixo.forEach((t, k) => {
+            const f = k === 0 ? fb : fr;
+            escrever(t, ME + (LARG - f.widthOfTextAtSize(t, 8.5)) / 2, y, 8.5, f, PRETO);
+            y += 11.5;
+          });
+          y += 10;
+          i = j - 1;
+          continue;
+        }
       }
       const todoNegrito = runs.length > 0 && runs.every((r) => r.b || !r.t.trim());
       const maiusc = /[A-ZÀ-Ú]/.test(texto) && texto === texto.toUpperCase();
