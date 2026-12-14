@@ -781,10 +781,8 @@ export async function gerarPdfPadrao(d: DadosDeclaracao, a: AtivosModelo, fontes
  * Cor de destaque a partir do logo (no navegador): a cor viva que mais aparece, escurecida se
  * preciso para servir de texto. Sem logo ou só cinza: azul-ardósia.
  */
-export const COR_PADRAO: [number, number, number] = [0.12, 0.23, 0.34];
-
 export async function corDoLogo(png: Uint8Array | null): Promise<[number, number, number]> {
-  const padrao = COR_PADRAO;
+  const padrao: [number, number, number] = [0.12, 0.23, 0.34];
   if (!png || typeof document === "undefined") return padrao;
   try {
     const bmp = await createImageBitmap(new Blob([png as BlobPart]));
@@ -794,15 +792,7 @@ export async function corDoLogo(png: Uint8Array | null): Promise<[number, number
     c.height = Math.max(1, Math.round(bmp.height * k));
     const g = c.getContext("2d")!;
     g.drawImage(bmp, 0, 0, c.width, c.height);
-    return corDosPixels(g.getImageData(0, 0, c.width, c.height).data) ?? padrao;
-  } catch {
-    return padrao;
-  }
-}
-
-/** A cor viva que mais aparece nos pixels RGBA (logo já reduzido); null se não houver. Navegador e servidor. */
-export function corDosPixels(px: Uint8ClampedArray | Uint8Array): [number, number, number] | null {
-  {
+    const px = g.getImageData(0, 0, c.width, c.height).data;
     const baldes = new Map<number, { n: number; r: number; g: number; b: number }>();
     for (let i = 0; i < px.length; i += 4) {
       if (px[i + 3] < 128) continue;
@@ -825,12 +815,14 @@ export function corDosPixels(px: Uint8ClampedArray | Uint8Array): [number, numbe
       baldes.set(balde, x);
     }
     const top = [...baldes.values()].sort((a, b) => b.n - a.n)[0];
-    if (!top || top.n < 20) return null;
+    if (!top || top.n < 20) return padrao;
     let cor: [number, number, number] = [top.r / top.n, top.g / top.n, top.b / top.n];
     // Escurece até o contraste servir para texto sobre branco (luminância <= 0,25).
     const lum = (x: [number, number, number]) => 0.2126 * x[0] + 0.7152 * x[1] + 0.0722 * x[2];
     for (let i = 0; i < 10 && lum(cor) > 0.25; i++) cor = cor.map((v) => v * 0.85) as [number, number, number];
     return cor;
+  } catch {
+    return padrao;
   }
 }
 
