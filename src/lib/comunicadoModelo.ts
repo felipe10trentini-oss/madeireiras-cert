@@ -242,6 +242,27 @@ export async function preencherComunicado(
     const fontes = [...(estilos.match(/<fonts\b[^>]*>([\s\S]*?)<\/fonts>/)?.[1] ?? "").matchAll(/<font\b[\s\S]*?<\/font>|<font\b[^>]*\/>/g)].map((x) => x[0]);
     return +(fontes[+(xf.match(/fontId="(\d+)"/)?.[1] ?? 0)]?.match(/<sz val="([\d.]+)"/)?.[1] ?? 11);
   };
+  // Altura mais comum das linhas da planilha (a linha "normal" do comunicado).
+  const alturas = [...xml.matchAll(/<row\b[^>]*\sht="([\d.]+)"/g)].map((m) => +m[1]).sort((a, b) => a - b);
+  const alturaComum = alturas.length ? alturas[Math.floor(alturas.length / 2)] : 15;
+  // Largura (pt) da célula, somando as colunas da mescla.
+  const largCols = new Map<number, number>();
+  for (const m of xml.matchAll(/<col\b[^>]*min="(\d+)"[^>]*max="(\d+)"[^>]*width="([\d.]+)"/g))
+    for (let c = +m[1]; c <= +m[2]; c++) largCols.set(c, +m[3]);
+  const largPadrao = +(xml.match(/defaultColWidth="([\d.]+)"/)?.[1] ?? 8.43);
+  const larguraDe = (ref: string): number => {
+    const c = colunaDe(ref), l = +ref.replace(/[A-Z]+/, "");
+    const mm = [...xml.matchAll(/<mergeCell ref="([A-Z]+)(\d+):([A-Z]+)(\d+)"/g)].find((x) => colunaDe(x[1]) === c && +x[2] === l);
+    const c2 = mm ? colunaDe(mm[3]) : c;
+    let w = 0;
+    for (let k = c; k <= c2; k++) w += largCols.get(k) ?? largPadrao;
+    return w * 5.25; // unidade de largura do Excel ≈ 7 px ≈ 5,25 pt
+  };
+  // Linhas que o valor ocupa: as quebras de linha e o que não cabe na largura.
+  const linhasDoValor = (ref: string, valor: string, fonte: number): number => {
+    const larg = larguraDe(ref);
+    return valor.split("\n").reduce((n, t) => n + Math.max(1, Math.ceil((t.length * fonte * 0.5) / Math.max(larg - 6, 20))), 0);
+  };
   for (const [campo, valor] of Object.entries(valores) as [CampoComunicado, string][]) {
     const c = modelo.campos[campo];
     if (!c || valor == null) continue;
@@ -252,18 +273,24 @@ export async function preencherComunicado(
     if (m) {
       let estilo = m[1].match(/\ss="\d+"/)?.[0] ?? "";
       // Valor em várias linhas (quantidade com um item por linha): quebra o texto e aumenta a linha.
-      const nLinhas = valor.split("\n").length;
-      if (nLinhas > 1) {
+      // Quantidade e produto: a altura segue o valor novo também para baixo — o modelo é o último
+      // comunicado, e se ele tinha vários itens a linha ficava alta com um item só.
+      const nLinhas = linhasDoValor(ref, valor, tamanhoFonte(estilo.match(/\d+/)?.[0] ?? "0"));
+      const encolhe = campo === "quantidade" || campo === "produto";
+      if (nLinhas > 1 || encolhe) {
         const s = estilo.match(/\d+/)?.[0] ?? "0";
-        const q = estiloComQuebra(s);
-        if (q != null) estilo = ` s="${q}"`;
+        if (nLinhas > 1) {
+          const q = estiloComQuebra(s);
+          if (q != null) estilo = ` s="${q}"`;
+        }
         const linha = ref.replace(/[A-Z]+/, "");
         const precisa = Math.ceil((nLinhas * tamanhoFonte(s) * 1.25 + 4) * 4) / 4;
         xml = xml.replace(new RegExp(`<row\\b[^>]*\\sr="${linha}"[^>]*>`), (tag) => {
           const ht = +(tag.match(/\sht="([\d.]+)"/)?.[1] ?? 0);
-          if (ht >= precisa) return tag;
+          const alvo = nLinhas > 1 ? precisa : Math.max(precisa, alturaComum);
+          if (ht >= precisa && !(encolhe && ht > alvo + 1)) return tag;
           const semHt = tag.replace(/\sht="[\d.]+"/, "").replace(/\scustomHeight="\w+"/, "");
-          return semHt.replace(/>$/, ` ht="${precisa}" customHeight="1">`);
+          return semHt.replace(/>$/, ` ht="${ht >= precisa ? alvo : precisa}" customHeight="1">`);
         });
       }
       xml = xml.replace(re, novo(estilo));
