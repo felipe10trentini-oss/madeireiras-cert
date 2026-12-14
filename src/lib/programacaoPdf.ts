@@ -84,8 +84,12 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
     if (s) pg.drawText(s, { x, y: A4.h - yTopo - tam * 0.78, size: tam, font: f, color: cor });
   };
 
+  // linhas do timbre com texto (sem as de sublinhado); partes separadas por tab ou 3+ espaços viram colunas
+  const textoTimbre = m.timbre.linhas
+    .map((l) => l.flatMap((s) => limpa(s).split(/\t+|\s{3,}/)).map((s) => s.trim()).filter((s) => s && !/^_+$/.test(s)))
+    .filter((l) => l.length);
   function timbre() {
-    const tl = m.timbre;
+    const tl = { ...m.timbre, linhas: textoTimbre };
     if (!logo && !tl.linhas.length) {
       y = 46;
       return;
@@ -109,19 +113,22 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
     const largT = A4.w - MD - x;
     let yy = topo + 2;
     // 1ª parte = nome (negrito); o resto em pares, como no Word: endereço | bairro, cidade | CEP, CNPJ | CREA…
-    const partes = tl.linhas
-      .flat()
-      .map((s) => limpa(s).trim())
-      .filter((s) => s && !/^_+$/.test(s));
-    if (partes.length) {
-      const tamNome = cabeTam(partes[0], fb, 12.5, largT);
-      escrever(partes[0], x, yy, tamNome, fb, COR);
+    const linhasT = textoTimbre;
+    const nome = linhasT[0]?.[0];
+    if (nome) {
+      const tamNome = cabeTam(nome, fb, 12.5, largT);
+      escrever(nome, x, yy, tamNome, fb, COR);
       yy += tamNome * 1.3;
     }
-    const resto = partes.slice(1);
+    // linha com uma parte só ocupa a largura toda; com várias, vão em pares (duas colunas)
+    const pares: string[][] = [];
+    linhasT.forEach((l, i) => {
+      const r = i === 0 ? l.slice(1) : l;
+      if (r.length === 1) pares.push(r);
+      else for (let j = 0; j < r.length; j += 2) pares.push(r.slice(j, j + 2));
+    });
     const col = largT * 0.56;
-    for (let i = 0; i < resto.length; i += 2) {
-      const [a, b] = [resto[i], resto[i + 1]];
+    for (const [a, b] of pares) {
       if (b == null) {
         escrever(a, x, yy, cabeTam(a, fr, 8.5, largT), fr, CINZA);
       } else {
