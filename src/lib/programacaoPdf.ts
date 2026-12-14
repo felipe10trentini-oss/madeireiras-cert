@@ -302,9 +302,12 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
       y += ln.h;
     };
     garantir(cab.h + 20);
-    for (let r = 0; r < b.linhas.length; r++) {
+    const n = b.linhas.length;
+    for (let r = 0; r < n; r++) {
       const ln = r === 0 ? cab : desenhaLinha(r);
-      if (!cabe(ln.h)) {
+      // a última linha (o TOTAL) não fica sozinha na página seguinte: a penúltima vai junto
+      const junto = r > 1 && r === n - 2 ? desenhaLinha(n - 1).h : 0;
+      if (!cabe(ln.h + junto)) {
         novaPagina();
         if (r > 0 && b.editaveis.length) pintar(cab, 0); // repete o cabeçalho do cronograma
       }
