@@ -107,6 +107,17 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
       h *= esc;
       pg.drawImage(logo, { x: tl.linhas.length ? x : ME + (LARG - w) / 2, y: A4.h - topo - h, width: w, height: h });
       hLogo = h;
+      // texto embaixo do logo (registro do MAPA na Conrado)
+      if (tl.sobLogo) {
+        const t = limpa(tl.sobLogo);
+        const xl = tl.linhas.length ? x : ME + (LARG - w) / 2;
+        const tam = cabeTam(t, fb, 7.5, w + 16);
+        const wt = fb.widthOfTextAtSize(t, tam);
+        const xt = Math.max(ME - 10, xl + (w - wt) / 2);
+        escrever(t, xt, topo + h + 3, tam, fb, COR);
+        hLogo += tam + 5;
+        if (tl.linhas.length) x = Math.max(x, xt + wt - w - 14 + 10); // o texto do timbre começa depois dele
+      }
       if (tl.linhas.length) x += w + 14;
     }
     // texto do timbre: 1ª linha em negrito; 2 colunas quando a linha tem duas partes
@@ -367,6 +378,19 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
     if (b.t === "p") {
       const runs = runsDe(b);
       const texto = textoRuns(runs).trim();
+      // linha de assinatura ("_____" e embaixo "Responsável Técnico/a"): bloco centralizado
+      const seg = blocos.slice(i + 1).find((q) => q.t !== "vazio");
+      if (/^_{5,}$/.test(texto) && seg?.t === "p" && /respons[áa]vel/i.test(textoRuns(seg.runs))) {
+        const rotulo = limpa(textoRuns(seg.runs).replace(/\s+/g, " ").trim()).toUpperCase();
+        garantir(60);
+        y += 30;
+        const wl = 190;
+        pg.drawLine({ start: { x: ME + (LARG - wl) / 2, y: A4.h - y }, end: { x: ME + (LARG + wl) / 2, y: A4.h - y }, thickness: 0.7, color: PRETO });
+        escrever(rotulo, ME + (LARG - fb.widthOfTextAtSize(rotulo, 8.5)) / 2, y + 4, 8.5, fb, PRETO);
+        y += 22;
+        i = blocos.indexOf(seg);
+        continue;
+      }
       const todoNegrito = runs.length > 0 && runs.every((r) => r.b || !r.t.trim());
       const maiusc = /[A-ZÀ-Ú]/.test(texto) && texto === texto.toUpperCase();
       // título de seção: não fica sozinho no pé da página

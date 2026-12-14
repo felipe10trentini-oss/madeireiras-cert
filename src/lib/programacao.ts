@@ -69,6 +69,8 @@ export interface Timbre {
   logoH: number | null;
   /** Linhas do timbre; cada uma com 1 ou 2 colunas. */
   linhas: string[][];
+  /** Texto embaixo do logo (Conrado: "REGISTRO M.A.P.A. BR-PR1018"). */
+  sobLogo?: string | null;
 }
 
 export interface ModeloProgramacao {
@@ -345,6 +347,7 @@ export function limparModelo(x: unknown): ModeloProgramacao | null {
       logoW: num(tb.logoW),
       logoH: num(tb.logoH),
       linhas: Array.isArray(tb.linhas) ? (tb.linhas as unknown[][]).slice(0, 12).map((l) => (Array.isArray(l) ? l.slice(0, 16).map((s) => txt(s, 300)) : [])) : [],
+      sobLogo: txt(tb.sobLogo, 120) || null,
     },
     rodape: Array.isArray(o.rodape) ? (o.rodape as Record<string, unknown>[]).slice(0, 4).map((r) => ({ t: txt(r?.t, 300), b: r?.b === true })).filter((r) => r.t) : [],
     blocos,
