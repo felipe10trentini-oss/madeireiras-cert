@@ -86,6 +86,8 @@ export interface RegraEmpresa {
   minSemEspaco?: boolean;
   /** Prestadora: local de emissão é o município dela (Mann móvel: Curitiba - PR), não o do cliente. */
   localDoPrestador?: boolean;
+  /** Local de emissão fixo, quando o endereço do cadastro não termina em "Cidade - UF" (Exata: Ponte Alta - SC). */
+  localEmissao?: string;
   /** Caixas da curva são "kit caixas" (TLP). */
   caixasEmKit?: boolean;
   /** "Madeira de Pinus com 7000 Pcs" = 7000 ripas; produto "Madeira reflorestada de pinus" (Madeico). */
@@ -112,7 +114,7 @@ export const REGRAS_EMPRESA: Record<string, RegraEmpresa> = {
   "49890808000180": { loteTresDigitos: true, unidadeVolumes: "fardos" }, // Serraria Céu Azul (fardos e bitola: curva + comunicado)
   "03298956000100": { numeroEhLote: true }, // Pinustan
   "02927182000176": { loteEhNumero: true }, // JJ Thomazi
-  "24046686000110": { prestadora: true }, // Exata (prestadora de serviço, como a Mann móvel)
+  "24046686000110": { prestadora: true, localDoPrestador: true, localEmissao: "Ponte Alta - SC" }, // Exata (prestadora; emite em Ponte Alta - SC, não no local do tratamento)
   "00093600000141": { prestadora: true, localDoPrestador: true }, // Mann Unid. Volante (local de emissão: Curitiba - PR)
   // Pallet do Brasil: credenciada desde 20/10/2026, no padrão da Mann móvel (prestadora: tomador e local do
   // comunicado; emite na cidade dela) e o lote é o ciclo do tratamento, com 3 dígitos ("087").
@@ -682,6 +684,7 @@ export function montarCertificado(e: EntradaCertificado, tipo: TipoTratamento): 
     temperatura,
     // Município - UF do local do tratamento (3.2); prestadora: o do cliente (Mann móvel: o dela, Curitiba - PR).
     local:
+      regra.localEmissao ||
       localDoEndereco(regra.prestadora && !regra.localDoPrestador ? (comunicado?.endereco ?? salvo?.endereco ?? null) : null) ||
       localDoEndereco(empresa.endereco),
   };
