@@ -523,7 +523,10 @@ export function Programacoes({ senha, sair, sessao }: Props) {
                   <tr key={`${m.chave}-det`}>
                     <td colSpan={6} style={{ whiteSpace: "normal", background: "var(--surface-2)" }}>
                       {!grupos.length && <p className="hint">Este documento não tem partes marcadas para mudar por mês (só o mês do título).</p>}
-                      {grupos.map((g, gi) => (
+                      {(() => {
+                        // a tabela do cronograma primeiro; os textos que mudam (cronograma, volumes) ficam recolhidos
+                        const temTabela = grupos.some((g) => g.tabela);
+                        const render = (lista: typeof grupos) => lista.map((g, gi) => (
                         <div key={gi} style={{ marginBottom: 12 }}>
                           <div style={{ fontWeight: 600, margin: "4px 0 6px" }}>{comMes(g.titulo, ano, mes) || "Cronograma"}</div>
                           {g.tabela ? (
@@ -579,7 +582,21 @@ export function Programacoes({ senha, sair, sessao }: Props) {
                             </div>
                           )}
                         </div>
-                      ))}
+                      ));
+                        if (!temTabela) return render(grupos);
+                        const textos = grupos.filter((g) => !g.tabela);
+                        return (
+                          <>
+                            {render(grupos.filter((g) => g.tabela))}
+                            {textos.length > 0 && (
+                              <details style={{ marginBottom: 12 }}>
+                                <summary className="hint" style={{ cursor: "pointer" }}>Outros textos do documento (cronograma, volumes) — abrir só se mudar</summary>
+                                <div style={{ marginTop: 8 }}>{render(textos)}</div>
+                              </details>
+                            )}
+                          </>
+                        );
+                      })()}
                       <div className="actions" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                         <button type="button" className="btn primary btn-sm" disabled={!!ocupado} onClick={() => void salvar(m)}>
                           {editada ? "Salvar e gerar PDF na pasta" : s === "pendente" ? `Conferida (igual a ${rotAnt}) e salvar PDF na pasta` : "Salvar e gerar PDF de novo"}
