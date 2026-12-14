@@ -53,6 +53,8 @@ function campo(t: string, rotulo: RegExp, desde = 0): string | null {
 
 export function lerCertificadoMestre(texto: string): CertificadoMestre | null {
   const t = achatar(texto);
+  // Modelo antigo, da própria empresa, em português/inglês (Pinustan até jan/2025): "No DO LOTE/LOT NUMBER".
+  if (/DESCRIPTION OF THE CONSIGNMENT/i.test(t) && !/Quarenten[áa]rios:/i.test(t)) return lerMestreBilingue(texto);
   // "089/2026" ou, na Pinustan, o próprio lote ("11-298").
   // Mestre retificado: "174/2025 - Retificado" ou "055/2026-Retificado" -> "174/2025-Retificado"
   // (o desdobrado fica "174/2025-Retificado-36"); "Retificado2" mantém o número. O "1." depois é a seção.
@@ -69,7 +71,8 @@ export function lerCertificadoMestre(texto: string): CertificadoMestre | null {
     const a = m[3].length === 4 ? m[3] : (ano ?? m[3]);
     return `${m[1].padStart(2, "0")}/${m[2].padStart(2, "0")}/${a}`;
   };
-  const hora = (rotulo: RegExp) => campo(t, rotulo, iTrat)?.match(/\d{2}h\d{2}m/)?.[0] ?? null;
+  // "15h31" (sem o "m") também vale.
+  const hora = (rotulo: RegExp) => campo(t, rotulo, iTrat)?.match(/(\d{2}h\d{2})m?/)?.[1]?.concat("m") ?? null;
   return {
     numero,
     processo: t.match(/Certificado TFQ[^()]*\(\d+\)\s*SEI\s*(\d{5}\.\d{6}\/\d{4}-\d{2})/i)?.[1] ?? t.match(/Processo nº\s*(\d{5}\.\d{6}\/\d{4}-\d{2})/i)?.[1] ?? null,
@@ -95,6 +98,83 @@ export function lerCertificadoMestre(texto: string): CertificadoMestre | null {
     horaFim: hora(/Hor[áa]rio do t[ée]rmino do tratamento:/i),
     temperatura: campo(t, /\d\.\d{1,2}\.\s*Temperatura:/i, iTrat),
     local: campo(t, /Local de emiss[ãa]o:/i, iTrat),
+  };
+}
+
+/** "BOCAIÚVA DO SUL" -> "Bocaiúva do Sul". */
+function nomeProprio(x: string): string {
+  return x.toLowerCase().replace(/(^|[\s/-])(\p{L})/gu, (m, sep, l) => sep + l.toUpperCase()).replace(/\b(D[aeo]s?|E)\b/g, (w) => w.toLowerCase());
+}
+
+/** Primeira letra maiúscula, resto minúsculo: "MADEIRA REFLORESTADA DE PINUS" -> "Madeira reflorestada de pinus". */
+const frase = (x: string) => (x ? x[0].toUpperCase() + x.slice(1).toLowerCase() : x);
+
+/**
+ * Certificado antigo, emitido no modelo da própria empresa (português/inglês, rótulos "QUANTIDADE/QUANTITY:",
+ * tabela "KD 56°C 08/09/2023 / 11h55m 11/09/2023 / 06h10m 66h15m" e o número no pé: "Nº 3;133").
+ * Sem processo SEI. O lote é câmara-ciclo, tirado do código do ciclo (UR030133PR… -> "3-133").
+ */
+function lerMestreBilingue(texto: string): CertificadoMestre | null {
+  const t = achatar(texto);
+  const linhas = texto.split(/\r?\n/).map((l) => l.replace(/\s+/g, " ").trim());
+  const valor = (re: RegExp) => {
+    const m = re.exec(t);
+    return m ? m[1].trim() : null;
+  };
+  const nNum = t.match(/N[º°o]\s*(\d{1,3}\s*[;,\-–/]\s*\d{1,4})(?=\s|$)/g)?.pop();
+  const numBruto = nNum?.replace(/^N[º°o]\s*/, "").replace(/\s+/g, "") ?? null;
+  const numero = numBruto ? numBruto.replace(/[;,–]/g, "-") : null;
+  const ciclo = t.match(/\b(UR\d{6}[A-Z]{2}\d{5,6})\b/)?.[1] ?? null;
+  const mc = ciclo?.match(/^UR(\d{2})(\d{4})/);
+  const lote = mc ? `${+mc[1]}-${+mc[2]}` : numero;
+  const linCompleta = t.match(/\b(KD|HT|AQF)\s+(\d{2,3})\s*°\s*C\s+(\d{1,2}\/\d{1,2}\/\d{2,4})\s*\/?\s*(\d{1,2}h?\d{2}m?)\s+(\d{1,2}\/\d{1,2}\/\d{2,4})\s*\/?\s*(\d{1,2}h?\d{2}m?)\s+(\d+\s*h\s*\d+\s*m?|\d+\s*min|\d+\s*m\b)/i);
+  const linParcial = linCompleta ? null : t.match(/\b(KD|HT|AQF)\s+(\d{2,3})\s*°\s*C\s+(\d{1,2}\/\d{1,2}\/\d{2,4})\s*\/?\s*(\d{1,2}h?\d{2}m?)\s+(\d+\s*h\s*\d+\s*m?)/i);
+  // Célula do término fora da linha da tabela (no texto do PDF, vai para o fim da página): "09/08/2024 / 07h07m".
+  const fimSolto = linParcial
+    ? [...t.matchAll(/(\d{1,2}\/\d{1,2}\/\d{4})\s*\/\s*(\d{1,2}h?\d{2}m?)/g)].find((x) => x.index !== t.indexOf(linParcial[3]) && x[1] + x[2] !== linParcial[3] + linParcial[4])
+    : null;
+  const lin: (string | undefined)[] | null = linCompleta ?? (linParcial ? [linParcial[0], linParcial[1], linParcial[2], linParcial[3], linParcial[4], fimSolto?.[1], fimSolto?.[2], linParcial[5]] : null);
+  const hm = (h: string | undefined) => (h ? h.replace(/^(\d{1,2})h?(\d{2})m?$/i, (_, a, b) => `${a.padStart(2, "0")}h${b}m`) : null);
+  const tipo = lin?.[1]?.toUpperCase() ?? null;
+  const modalidade = tipo === "KD" ? "tratamento térmico por calor: secagem em estufa: KD" : tipo ? "tratamento térmico por calor: ar quente forçado: AQF - HT" : null;
+  const com = valor(/TREATMENT NOTICE:\s*([\d./-]+)/i);
+  const comunicado = com?.match(/^(\d{1,2})[./-](\d{2})$/) ? com.replace(/^(\d{1,2})[./-](\d{2})$/, (_, m, a) => `${m.padStart(2, "0")}/20${a}`) : com;
+  const qtd = valor(/QUANTITY:\s*([\d.,]+\s*M\s*[³3])/i)?.replace(/\s*M\s*[³3]$/i, " m³") ?? null;
+  const natureza = valor(/KIND OF PRODUCT:\s*(.*?)\s*\//i);
+  // "22mm" ou "14 FARDOS 18x120x2,600mm" (aí a bitola é a primeira medida).
+  const obs = valor(/REMARK:\s*(.*?)\s*LOCAL\/PLACE/i) ?? "";
+  const bitola = obs.match(/(\d+(?:[.,]\d+)?)\s*x\s*\d/i)?.[1]?.concat(" mm") ?? (obs.match(/\d+(?:[.,]\d+)?\s*mm\b/gi)?.map((x) => x.replace(/\s*mm/i, " mm")).join("; ") || null);
+  const iEnd = linhas.findIndex((l) => /Bairro:/i.test(l));
+  const enderecoTrat = valor(/Place of Treatment:\s*(.*?)\s*OBSERVA[ÇC][ÃA]O/i);
+  const localBruto = valor(/LOCAL\/PLACE:\s*(.*?)\s*[–-]\s*BRAZIL/i);
+  const local = localBruto ? localBruto.split(/\s*[–-]\s*/).map((x, i) => (i ? x.toUpperCase() : nomeProprio(x))).join(" - ") : null;
+  const reg = valor(/REGISTRO M\.?A\.?P\.?A\.?\s*:?\s*(BR\s*[–-]?\s*[A-Z]{2}\s*\d{4})/i);
+  if (!numero && !ciclo) return null;
+  return {
+    numero,
+    processo: null,
+    razao: iEnd > 0 ? linhas[iEnd - 1] : null,
+    cnpj: t.match(/CNPJ:\s*(\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2})/i)?.[1] ?? null,
+    crea: t.match(/Reg\.?\s*CREA:\s*(\d+)/i)?.[1] ?? null,
+    endereco: enderecoTrat,
+    telefone: t.match(/\(\d{2}\)\s*\d{4,5}-\d{4}/)?.[0] ?? null,
+    email: t.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/)?.[0] ?? null,
+    regMapa: reg ? reg.replace(/\s+/g, "").replace(/^BR[–-]?/, "BR-") : null,
+    comunicado,
+    enderecoTrat,
+    destino: (() => { const d = valor(/DESTINATION:\s*(.*?)\s*TRANSPORTE/i); return d ? frase(d) : null; })(),
+    produto: natureza ? `${frase(natureza)}${bitola ? ` ${bitola}` : ""}` : null,
+    volumes: "Nihil",
+    quantidade: qtd,
+    lote,
+    ciclo,
+    modalidade,
+    dataInicio: lin?.[3] ?? null,
+    horaInicio: hm(lin?.[4]),
+    dataFim: lin?.[5] ?? null,
+    horaFim: hm(lin?.[6]),
+    temperatura: lin ? `${lin[2]} °C / Duração: ${(lin[7] ?? "").replace(/(\d)\s*h\s*(\d)/i, "$1h$2").replace(/^(\d+)\s*m(?:in)?$/i, "$1 min")}` : null,
+    local,
   };
 }
 
