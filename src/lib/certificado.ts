@@ -84,8 +84,6 @@ export interface RegraEmpresa {
   relatorioAqfHM?: boolean;
   /** Certificado: "32min" sem espaço (AGK, MD). */
   minSemEspaco?: boolean;
-  /** Prestadora: local de emissão é o município dela (Mann móvel: Curitiba - PR), não o do cliente. */
-  localDoPrestador?: boolean;
   /** Local de emissão fixo, quando o endereço do cadastro não termina em "Cidade - UF" (Exata: Ponte Alta - SC). */
   localEmissao?: string;
   /** Caixas da curva são "kit caixas" (TLP). */
@@ -114,11 +112,11 @@ export const REGRAS_EMPRESA: Record<string, RegraEmpresa> = {
   "49890808000180": { loteTresDigitos: true, unidadeVolumes: "fardos" }, // Serraria Céu Azul (fardos e bitola: curva + comunicado)
   "03298956000100": { numeroEhLote: true }, // Pinustan
   "02927182000176": { loteEhNumero: true }, // JJ Thomazi
-  "24046686000110": { prestadora: true, localDoPrestador: true, localEmissao: "Ponte Alta - SC" }, // Exata (prestadora; emite em Ponte Alta - SC, não no local do tratamento)
-  "00093600000141": { prestadora: true, localDoPrestador: true }, // Mann Unid. Volante (local de emissão: Curitiba - PR)
+  "24046686000110": { prestadora: true, localEmissao: "Ponte Alta - SC" }, // Exata (prestadora; emite em Ponte Alta - SC, não no local do tratamento)
+  "00093600000141": { prestadora: true }, // Mann Unid. Volante (local de emissão: Curitiba - PR)
   // Pallet do Brasil: credenciada desde 20/10/2026, no padrão da Mann móvel (prestadora: tomador e local do
   // comunicado; emite na cidade dela) e o lote é o ciclo do tratamento, com 3 dígitos ("087").
-  "01137302000179": { prestadora: true, localDoPrestador: true, cicloTresDigitos: true },
+  "01137302000179": { prestadora: true, cicloTresDigitos: true },
   "21730230000186": { loteSequencial: true }, // GM
   "03636539000120": { loteAnoSemana: true, produto: "Madeira serrada para embalagens", programacaoTrimestral: true }, // MART
   "21495060000283": { kitEhAqf: true }, // Maxi
@@ -128,7 +126,7 @@ export const REGRAS_EMPRESA: Record<string, RegraEmpresa> = {
   "04456108000144": { embalagemDeMadeira: true, relatorioAqfHM: true, minSemEspaco: true }, // MD Paletes (paletes e tampas item a item)
   "26341045000113": { cicloTresDigitos: true }, // Induspacking Cotia: ciclo "077" como o lote
   // CJ Tedeski (prestadora: cadastro com "Prestadora de serviço"): emite em Torrinha - SP, lote/ciclo "016".
-  "13273758000145": { localDoPrestador: true, cicloTresDigitos: true },
+  "13273758000145": { cicloTresDigitos: true },
   "05199829000260": { prestadorCnpj: "05199829000189" }, // Inexport Capivari: prestador é a matriz (Palmares)
   "06249793000163": { tomadorFixo: { razao: "Madeireira São Gabriel Ltda", cnpj: "40.950.343/0001-31" } }, // Reis
   "83951012000129": { ajusteFimMin: -1, madeiraEmRipas: true }, // Madeico
@@ -682,11 +680,8 @@ export function montarCertificado(e: EntradaCertificado, tipo: TipoTratamento): 
     dataFim: fim?.data ?? null,
     horaFim: fim ? horaFmt(fim.hora) : null,
     temperatura,
-    // Município - UF do local do tratamento (3.2); prestadora: o do cliente (Mann móvel: o dela, Curitiba - PR).
-    local:
-      regra.localEmissao ||
-      localDoEndereco(regra.prestadora && !regra.localDoPrestador ? (comunicado?.endereco ?? salvo?.endereco ?? null) : null) ||
-      localDoEndereco(empresa.endereco),
+    // Sempre o município da empresa que fez o tratamento, nunca o do tomador nem o do 3.2 (15/12/2026).
+    local: regra.localEmissao || localDoEndereco(empresa.endereco),
   };
   return { modelo, valores, avisos, inicio, duracaoTexto };
 }

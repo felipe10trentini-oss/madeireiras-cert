@@ -126,6 +126,7 @@ export function lerComunicado(texto: string): Comunicado {
     if (aviso) return aviso;
   }
   const valores: Record<string, string> = {};
+  const soltas: string[] = [];
   let atual: string | null = null;
   for (const bruta of texto.split("\n")) {
     const linha = bruta.trim();
@@ -138,8 +139,10 @@ export function lerComunicado(texto: string): Comunicado {
       atual = null;
     } else if (atual && atual !== "temperatura" && atual !== "duracao" && atual !== "observacao") {
       valores[atual] = `${valores[atual]} ${linha}`.trim();
-    }
+    } else if (atual) soltas.push(linha);
   }
+  // Endereço vazio: o texto do PDF às vezes traz essa célula só no fim, depois da temperatura (ALR 039/2026).
+  if (valores.endereco === "") valores.endereco = soltas.find((l) => l.length > 15 && /[A-Za-zÀ-ÿ]\s*[-–/]\s*[A-Z]{2}\.?$/.test(l)) ?? "";
 
   const rc = valores.razaoCnpj ?? "";
   // "X - CNPJ: 00.000.000/0000-00", "X | 00.000.000/0000-00" (comunicado da ALR) ou só os 14 dígitos.
