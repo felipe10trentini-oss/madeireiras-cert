@@ -500,7 +500,15 @@ async function montarPdf(d: DadosProgramacaoPdf, fontes: FontesPdf, escalaFig: n
       }
       const x = b.centro === false ? ME : ME + (LARG - w) / 2;
       pg.drawImage(im, { x, y: A4.h - y - h, width: w, height: h });
-      pg.drawRectangle({ x, y: A4.h - y - h, width: w, height: h, borderColor: LINHA, borderWidth: 0.5 });
+      // contorno só em mapas e croquis: a assinatura (figura pequena junto da linha "_____") fica sem
+      const vizinho = (passo: number) => {
+        let j = i + passo;
+        while (blocos[j]?.t === "vazio") j += passo;
+        const q = blocos[j];
+        return q?.t === "p" && /^_{5,}$/.test(textoRuns(q.runs).trim());
+      };
+      const assinatura = w < 200 && (vizinho(1) || vizinho(-1));
+      if (!assinatura) pg.drawRectangle({ x, y: A4.h - y - h, width: w, height: h, borderColor: LINHA, borderWidth: 0.5 });
       y += h + 8;
       pagConteudo = paginas.length;
       continue;
