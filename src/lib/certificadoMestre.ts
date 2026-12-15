@@ -215,9 +215,13 @@ export function lerDR(texto: string): DemonstrativoRastreabilidade | null {
   // Pinustan não tem a do mestre, porque o nº do certificado é o próprio lote), datas/horários,
   // KD|HT|AQF, umidade e temperatura (a Explotec inverte a ordem) e duração. O processo pode vir
   // "Nihil" (Artemobili).
+  // A duração pode faltar na linha: na DR da MD a coluna cai na 2ª página do PDF ("Duração do tratamento
+  // 00h32m 00h32m …" depois das linhas). Sem o lookahead, o "\d+" pegava o começo do processo da linha
+  // seguinte ("21050") e as outras linhas sumiam (consolidado 2026/083-C só com o 1º ciclo).
   const re =
-    /(\d{5}\.\d{6}\/\d{4}-\d{2}|Nihil)((?:\s+(?!\d{1,2}\/\d{1,2}\/\d{2,4}\s)\S+){1,4})\s+(\d{1,2}\/\d{1,2}\/\d{2,4})\s+(\d{2}h\d{2}m)\s+(\d{1,2}\/\d{1,2}\/\d{2,4})\s+(\d{2}h\d{2}m)\s+(KD|HT|AQF)\s+(\S+)\s+(\S+)\s+(\d+h\d+m(?:in)?|\d+)/gi;
-  const linhas: LinhaDR[] = [...t.matchAll(re)].map((m) => {
+    /(\d{5}\.\d{6}\/\d{4}-\d{2}|Nihil)((?:\s+(?!\d{1,2}\/\d{1,2}\/\d{2,4}\s)\S+){1,4})\s+(\d{1,2}\/\d{1,2}\/\d{2,4})\s+(\d{2}h\d{2}m)\s+(\d{1,2}\/\d{1,2}\/\d{2,4})\s+(\d{2}h\d{2}m)\s+(KD|HT|AQF)\s+(\S+)\s+(\S+)(?:\s+(\d+h\d+m(?:in)?|\d+(?![\d.\/])))?/gi;
+  const duracoesSoltas = t.match(/Dura[çc][ãa]o do\s+tratamento\s+((?:\d+h\d+m(?:in)?\s*)+)/i)?.[1].match(/\d+h\d+m(?:in)?/gi) ?? [];
+  const linhas: LinhaDR[] = [...t.matchAll(re)].map((m, i) => {
     const tempPrimeiro = /^\d+(?:[.,]\d+)?$/.test(m[8]) && !/^\d+(?:[.,]\d+)?$/.test(m[9]);
     const [umidade, temperatura] = tempPrimeiro ? [m[9], m[8]] : [m[8], m[9]];
     const ids = m[2].trim().split(/\s+/).filter((x) => x !== "-");
@@ -236,7 +240,7 @@ export function lerDR(texto: string): DemonstrativoRastreabilidade | null {
       tipo: m[7].toUpperCase(),
       umidade,
       temperatura,
-      duracao: m[10],
+      duracao: m[10] ?? duracoesSoltas[i] ?? "",
     };
   });
   return {
