@@ -97,6 +97,8 @@ export function motivoPadrao(tipo: TipoRetificacao, mudou: CampoComunicado[], ma
 /** Sufixos que um nº já tem nos nomes dos PDFs ("COMUNICADO 361-2026-A …", "COMUNICADO 1612-2026-AH1 …"). */
 export function sufixosNosNomes(nomes: string[], base: string): string[] {
   const [n, ano] = base.split("/");
+  // Nenhum comunicado carregado ainda (ou nº sem ano): não há o que procurar.
+  if (!/^\d+$/.test(n) || !ano) return [];
   const re = new RegExp(`^COMUNICADO\\s*0*${+n}\\s*-\\s*(?:${ano}|${ano.slice(-2)})\\s*-\\s*([A-Z]{1,4}\\d*)\\b`, "i");
   return nomes.map((x) => x.match(re)?.[1]?.toUpperCase()).filter((x): x is string => !!x);
 }
