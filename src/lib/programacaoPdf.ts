@@ -4,7 +4,7 @@
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
 import type { FontesPdf } from "./declaracaoLgPdf";
-import { comMes, nomeArquivo, textoRuns, totaisDasTabelas, type BlocoTab, type ModeloProgramacao, type Run } from "./programacao";
+import { comMes, juntarFrases, nomeArquivo, textoRuns, totaisDasTabelas, type BlocoTab, type ModeloProgramacao, type Run } from "./programacao";
 import { pad2 } from "./util";
 
 const A4 = { w: 595.28, h: 841.89 };
@@ -332,7 +332,7 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
 
   // ---------- corpo ----------
   novaPagina();
-  const blocos = m.blocos;
+  const blocos = juntarFrases(m.blocos);
   let secaoVista = false;
   const runsDe = (b: Extract<(typeof blocos)[number], { t: "p" }>) => {
     const val = b.varia ? valores[b.id] : undefined;

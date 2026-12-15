@@ -141,6 +141,22 @@ export function comMes(s: string, ano: number, mes: number): string {
 
 export const textoRuns = (runs: Run[]) => runs.map((r) => r.t).join("");
 
+/**
+ * Frase partida em dois parágrafos no Word ("…Os pontos referenciais de" / "coordenadas geográficas são…",
+ * IAS): volta a ser um parágrafo só. Só texto fixo, sem rótulo; o 1º sem pontuação no fim, o 2º em minúscula.
+ */
+export function juntarFrases(blocos: Bloco[]): Bloco[] {
+  const out: Bloco[] = [];
+  for (const b of blocos) {
+    const a = out[out.length - 1];
+    const solto = (x: Bloco | undefined): x is BlocoP => x?.t === "p" && !x.varia && !x.rotulo && !x.centro && !x.direita;
+    if (solto(a) && solto(b) && /[^\s.;:!?]\s*$/.test(textoRuns(a.runs)) && /^\s*[a-zà-ú]/.test(textoRuns(b.runs)))
+      out[out.length - 1] = { ...a, runs: [...a.runs, { t: " ", b: false }, ...b.runs] };
+    else out.push(b);
+  }
+  return out;
+}
+
 export interface ParteEditavel {
   chave: string;
   /** Texto original (dezembro/2026). */
