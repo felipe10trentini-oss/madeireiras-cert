@@ -5,6 +5,8 @@ import { baixarFontes, type FontesPdf } from "@/lib/declaracaoLgPdf";
 import { escolherPasta, pastaLembrada, pastaSuportada, permissao, salvarNaPasta, type Pasta } from "@/lib/pastaComunicados";
 import {
   comMes,
+  cronogramaTrimestral,
+  entraNoMes,
   INICIO,
   limparModelo,
   m3Texto,
@@ -14,6 +16,7 @@ import {
   totaisDasTabelas,
   totalM3,
   valoresDoMes,
+  type BlocoTab,
   type DadosMes,
   type ModeloProgramacao,
   type ResumoModelo,
@@ -88,7 +91,7 @@ export function Programacoes({ senha, sair, sessao }: Props) {
     setErro(null);
     try {
       const d = await api(`/api/programacoes?ano=${ano}&mes=${mes}`);
-      setModelos(d.modelos ?? []);
+      setModelos(((d.modelos ?? []) as ResumoModelo[]).filter((m) => entraNoMes(m, mes)));
       setDoMes(d.mes ?? {});
       setAnterior(d.anterior ?? {});
       setEdicao({});
@@ -121,6 +124,12 @@ export function Programacoes({ senha, sair, sessao }: Props) {
     [doMes, anterior, edicao]
   );
   const valoresAnteriores = useCallback((m: ResumoModelo) => valoresDoMes(m, undefined, anterior[m.chave]), [anterior]);
+
+  /** O cronograma do trimestre (MART), para mostrar quantos dias e tratamentos saem no PDF. */
+  const trimestre = (m: ResumoModelo, v: Record<string, string>) => {
+    const b = m.blocos.find((x): x is BlocoTab => x.t === "tab" && !!x.trimestral);
+    return b ? cronogramaTrimestral(b, v, ano, mes) : null;
+  };
 
   const status = (m: ResumoModelo) => (doMes[m.chave]?.gerado ? "gerada" : doMes[m.chave]?.conferido ? "conferida" : "pendente");
 
@@ -361,7 +370,7 @@ export function Programacoes({ senha, sair, sessao }: Props) {
         <div className="card">
           <div className="kpi-label">Empresas</div>
           <div className="kpi-valor">{contagem.total}</div>
-          <div className="kpi-sub">MART (trimestral) e Berneck ficam fora</div>
+          <div className="kpi-sub">MART só no 1º mês do trimestre; Berneck fica fora</div>
         </div>
         <div className="card">
           <div className="kpi-label">Conferidas</div>
@@ -448,7 +457,7 @@ export function Programacoes({ senha, sair, sessao }: Props) {
         <div className="alert-box" role="status">
           <h4>Nenhuma empresa no cadastro das programações</h4>
           <ul>
-            <li>{podeCadastrar ? "Use “Importar cadastro (.json)” com o arquivo preparado das 52 empresas." : "Peça a quem tem acesso aos Cadastros para importar o cadastro."}</li>
+            <li>{podeCadastrar ? "Use “Importar cadastro (.json)” com o arquivo preparado das empresas." : "Peça a quem tem acesso aos Cadastros para importar o cadastro."}</li>
           </ul>
         </div>
       )}
@@ -493,13 +502,14 @@ export function Programacoes({ senha, sair, sessao }: Props) {
                 <tr key={m.chave} style={{ cursor: "pointer" }} onClick={() => setAberta(aberto ? null : m.chave)}>
                   <td style={{ fontWeight: 600 }}>
                     {aberto ? "▾" : "▸"} {m.chave}
+                    {m.trimestral && <span className="hint"> · trimestral</span>}
                   </td>
                   <td className="mono">{m.regMapa}</td>
                   <td style={{ textAlign: "right" }} className="mono">
-                    {m3Texto(totalM3(m, va))}
+                    {m.trimestral ? "—" : m3Texto(totalM3(m, va))}
                   </td>
                   <td style={{ textAlign: "right", fontWeight: 600 }} className="mono">
-                    {m3Texto(totalM3(m, v))}
+                    {m.trimestral ? `${trimestre(m, v)?.linhas.length ?? 0} tratamentos` : m3Texto(totalM3(m, v))}
                     {mudou && <span className="hint"> · alterado</span>}
                   </td>
                   <td>
@@ -597,9 +607,19 @@ export function Programacoes({ senha, sair, sessao }: Props) {
                           </>
                         );
                       })()}
+                      {m.trimestral && (() => {
+                        const c = trimestre(m, v);
+                        if (!c) return null;
+                        return (
+                          <div className="hint" style={{ marginBottom: 12 }}>
+                            {c.dias} dias, {c.linhas.length} tratamentos no trimestre. Ficam fora: {c.fora.join("; ") || "nenhum feriado"}.
+                            {c.avisos.map((a) => <div key={a} style={{ fontWeight: 700 }}>{a}</div>)}
+                          </div>
+                        );
+                      })()}
                       <div className="actions" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
                         <button type="button" className="btn primary btn-sm" disabled={!!ocupado} onClick={() => void salvar(m)}>
-                          {editada ? "Salvar e gerar PDF na pasta" : s === "pendente" ? `Conferida (igual a ${rotAnt}) e salvar PDF na pasta` : "Salvar e gerar PDF de novo"}
+                          {editada ? "Salvar e gerar PDF na pasta" : s === "pendente" ? m.trimestral ? "Conferida e salvar PDF na pasta" : `Conferida (igual a ${rotAnt}) e salvar PDF na pasta` : "Salvar e gerar PDF de novo"}
                         </button>
                         {editada && (
                           <button

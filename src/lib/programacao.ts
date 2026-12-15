@@ -3,6 +3,8 @@
 // mês muda só o que está marcado como editável (cronograma, quantidades, volumes) e o mês. Roda no
 // navegador e no servidor (sem segredos aqui).
 
+import { diaSemComunicado } from "./certificado";
+
 export interface Run {
   t: string;
   b: boolean;
@@ -53,6 +55,11 @@ export interface BlocoTab {
   editaveisCel?: string[];
   /** Coluna da quantidade (m³), para o total; -1 se não tem. */
   colQtd?: number;
+  /**
+   * Programação trimestral (MART): a tabela só guarda os parâmetros (1 horários, 2 sábados, 3 dias sem
+   * tratamento, 4 dias a mais, 5 quantidade); no PDF sai uma linha por tratamento (cronogramaTrimestral).
+   */
+  trimestral?: boolean;
 }
 
 export type Bloco = BlocoP | BlocoImg | BlocoTab | { t: "vazio" };
@@ -75,6 +82,8 @@ export interface Timbre {
 
 export interface ModeloProgramacao {
   versao: 2;
+  /** Uma programação por trimestre (MART): aparece em janeiro, abril, julho e outubro. */
+  trimestral?: boolean;
   /** Nome da pasta da empresa na "Madeireiras 2" (também a chave do cadastro). */
   chave: string;
   regMapa: string;
@@ -123,17 +132,30 @@ export const mesValido = (ano: number, mes: number) =>
 export const mesAnterior = (ano: number, mes: number) => (mes === 1 ? { ano: ano - 1, mes: 12 } : { ano, mes: mes - 1 });
 
 /** "1. PROGRAMAÇÃO DE TRATAMENTO - PONTE ALTA - JANEIRO 2027.pdf" (como os de 2026). */
-export function nomeArquivo(m: Pick<ModeloProgramacao, "prefixoArquivo">, ano: number, mes: number): string {
-  const nome = `${mes}. ${m.prefixoArquivo.trim()} - ${MESES[mes - 1].toUpperCase()} ${ano}.pdf`;
+export function nomeArquivo(m: Pick<ModeloProgramacao, "prefixoArquivo" | "trimestral">, ano: number, mes: number): string {
+  // "1. PROGRAMAÇÃO TRIMESTRAL DE TRATAMENTO - MART (JAN FEV MAR) 2027.pdf"
+  const tri = mesesDoTrimestre(mes).map((n) => MESES[n - 1].slice(0, 3).toUpperCase()).join(" ");
+  const nome = m.trimestral ? `${Math.ceil(mes / 3)}. ${m.prefixoArquivo.trim()} (${tri}) ${ano}.pdf` : `${mes}. ${m.prefixoArquivo.trim()} - ${MESES[mes - 1].toUpperCase()} ${ano}.pdf`;
   return nome.replace(/[\\/:*?"<>|]/g, "-");
 }
 
-/** Troca as marcas do mês ({MM}, {AAAA}, {MES}, {Mes}, {mes}). */
+/** Os três meses do trimestre de um mês (2 → [1, 2, 3]). */
+export function mesesDoTrimestre(mes: number): number[] {
+  const p = Math.floor((mes - 1) / 3) * 3 + 1;
+  return [p, p + 1, p + 2];
+}
+
+/** A empresa entra na lista deste mês? (a trimestral só no 1º mês do trimestre) */
+export const entraNoMes = (m: Pick<ModeloProgramacao, "trimestral">, mes: number) => !m.trimestral || mes % 3 === 1;
+
+/** Troca as marcas do mês ({MM}, {AAAA}, {MES}, {Mes}, {mes}) e do trimestre ({TT} = "01", {MESES}). */
 export function comMes(s: string, ano: number, mes: number): string {
   const nome = MESES[mes - 1];
   return s
     .replace(/\{MM\}/g, String(mes).padStart(2, "0"))
     .replace(/\{AAAA\}/g, String(ano))
+    .replace(/\{TT\}/g, String(Math.ceil(mes / 3)).padStart(2, "0"))
+    .replace(/\{MESES\}/g, mesesDoTrimestre(mes).map((n) => MESES[n - 1].toUpperCase()).join(" / "))
     .replace(/\{MES\}/g, nome.toUpperCase())
     .replace(/\{Mes\}/g, nome[0].toUpperCase() + nome.slice(1))
     .replace(/\{mes\}/g, nome);
@@ -218,6 +240,82 @@ export function celulasEditaveis(b: BlocoTab): [number, number][] {
   return out;
 }
 
+export interface CronogramaTrimestral {
+  linhas: { mes: number; dia: string; hora: string }[];
+  dias: number;
+  quantidade: string;
+  /** Feriados e dias de folga que ficaram fora ("09/02 feriado (Carnaval)"). */
+  fora: string[];
+  /** O que não deu para entender nos parâmetros. */
+  avisos: string[];
+}
+
+/**
+ * Cronograma trimestral (MART): os horários de cada dia útil do trimestre, sem feriados (nacionais e de
+ * São Paulo). A segunda de Carnaval entra, como nas programações de 2025 e 2026.
+ */
+export function cronogramaTrimestral(b: BlocoTab, v: Record<string, string>, ano: number, mes: number): CronogramaTrimestral {
+  const val = (r: number) => (v[`${b.id}:${r}:1`] ?? b.linhas[r]?.[1]?.texto ?? "").trim();
+  const avisos: string[] = [];
+  const horas = [...val(1).matchAll(/(\d{1,2})\s*[:hH]\s*(\d{2})?/g)]
+    .filter((x) => Number(x[1]) < 24 && Number(x[2] ?? 0) < 60)
+    .map((x) => `${x[1].padStart(2, "0")}:${x[2] ?? "00"}`);
+  if (!horas.length) avisos.push("Informe os horários (ex.: 08:00 e 11:00).");
+  const meses = mesesDoTrimestre(mes);
+  const datas = (r: number) => {
+    const out = new Set<string>();
+    for (const p of val(r).split(/[;,\s]+|\be\b/).filter((x) => /\d/.test(x))) {
+      const m = p.match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/);
+      const d = m ? new Date(Date.UTC(ano, Number(m[2]) - 1, Number(m[1]))) : null;
+      if (m && d && d.getUTCDate() === Number(m[1]) && meses.includes(Number(m[2])) && (!m[3] || Number(m[3]) === ano)) out.add(`${m[1].padStart(2, "0")}/${m[2].padStart(2, "0")}/${ano}`);
+      else avisos.push(`Data fora do trimestre ou inválida: ${p}`);
+    }
+    return out;
+  };
+  const sabados = /^s/i.test(val(2));
+  const semTratamento = datas(3);
+  const aMais = datas(4);
+  const linhas: CronogramaTrimestral["linhas"] = [];
+  const fora: string[] = [];
+  let dias = 0;
+  for (let t = Date.UTC(ano, meses[0] - 1, 1); t < Date.UTC(ano, meses[0] + 2, 1); t += 86400000) {
+    const dia = new Date(t).toISOString().slice(0, 10).split("-").reverse().join("/");
+    const motivo = diaSemComunicado(dia);
+    const segunda = new Date(t).getUTCDay() === 1;
+    const util = !motivo || (motivo === "sábado" && sabados) || (segunda && /Carnaval/.test(motivo));
+    if (semTratamento.has(dia)) {
+      fora.push(`${dia.slice(0, 5)} sem tratamento`);
+      continue;
+    }
+    if (!util && !aMais.has(dia)) {
+      if (motivo!.startsWith("feriado")) fora.push(`${dia.slice(0, 5)} ${motivo}`);
+      continue;
+    }
+    dias++;
+    for (const hora of horas) linhas.push({ mes: new Date(t).getUTCMonth() + 1, dia, hora });
+  }
+  return { linhas, dias, quantidade: val(5), fora, avisos };
+}
+
+/** A tabela do PDF: uma linha por tratamento. */
+export function tabelaTrimestral(b: BlocoTab, v: Record<string, string>, ano: number, mes: number): BlocoTab {
+  const c = cronogramaTrimestral(b, v, ano, mes);
+  if (c.avisos.length) throw new Error(c.avisos.join(" "));
+  const cel = (texto: string, neg = false): Celula => ({ texto, b: neg, centro: true, span: 1 });
+  const nomeMes = (n: number) => MESES[n - 1][0].toUpperCase() + MESES[n - 1].slice(1);
+  return {
+    t: "tab",
+    id: b.id,
+    larg: [70, 160, 80, 70, 80, 60],
+    linhas: [
+      ["TRATAMENTO", "PRODUTO", "QUANTIDADE", "MÊS", "DIA", "HORÁRIO"].map((s) => cel(s, true)),
+      ...c.linhas.map((l) => ["HT - AQF", "Madeira serrada p/ embalagens", c.quantidade, nomeMes(l.mes), l.dia, `${l.hora} h`].map((s) => cel(s))),
+    ],
+    editaveis: [1],
+    colQtd: -1,
+  };
+}
+
 /** Número em texto brasileiro ("1.234,5" / "600 m³") → número, ou null. */
 export function numeroDe(s: string | null | undefined): number | null {
   const t = (s ?? "").replace(/m³|m3/gi, "").trim();
@@ -281,7 +379,12 @@ export function totaisDasTabelas(m: Pick<ModeloProgramacao, "blocos">, v: Record
  */
 export function valoresDoMes(m: Pick<ModeloProgramacao, "blocos">, doMes: MesEmpresa | undefined, anterior: MesEmpresa | undefined): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const g of partesEditaveis(m)) for (const p of g.partes) out[p.chave] = doMes?.valores?.[p.chave] ?? anterior?.valores?.[p.chave] ?? p.original;
+  for (const g of partesEditaveis(m))
+    for (const p of g.partes) {
+      // dias sem tratamento / dias a mais da trimestral são só daquele trimestre
+      const soDeste = g.tabela?.trimestral && /:[34]:1$/.test(p.chave);
+      out[p.chave] = doMes?.valores?.[p.chave] ?? (soDeste ? undefined : anterior?.valores?.[p.chave]) ?? p.original;
+    }
   return out;
 }
 
@@ -346,11 +449,13 @@ export function limparModelo(x: unknown): ModeloProgramacao | null {
         editaveis: Array.isArray(b.editaveis) ? (b.editaveis as unknown[]).map((n) => num(n)).filter((n): n is number => n != null) : [],
         editaveisCel: Array.isArray(b.editaveisCel) ? (b.editaveisCel as unknown[]).map((s) => txt(s, 10)).filter(Boolean) : undefined,
         colQtd: num(b.colQtd) ?? -1,
+        trimestral: b.trimestral === true || undefined,
       });
   }
   const tb = (o.timbre ?? {}) as Record<string, unknown>;
   return {
     versao: 2,
+    trimestral: o.trimestral === true || undefined,
     chave: txt(o.chave, 120).trim(),
     regMapa: txt(o.regMapa, 30),
     cnpj: txt(o.cnpj, 30),

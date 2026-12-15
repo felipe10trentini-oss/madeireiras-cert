@@ -4,7 +4,7 @@
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
 import type { FontesPdf } from "./declaracaoLgPdf";
-import { comMes, juntarFrases, nomeArquivo, textoRuns, totaisDasTabelas, type BlocoTab, type ModeloProgramacao, type Run } from "./programacao";
+import { comMes, juntarFrases, nomeArquivo, tabelaTrimestral, textoRuns, totaisDasTabelas, type BlocoTab, type ModeloProgramacao, type Run } from "./programacao";
 import { pad2 } from "./util";
 
 const A4 = { w: 595.28, h: 841.89 };
@@ -470,7 +470,10 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
       y += h + 8;
       continue;
     }
-    if (b.t === "tab") tabela(b, (r, c) => valores[`${b.id}:${r}:${c}`] ?? b.linhas[r][c]?.texto ?? "");
+    if (b.t === "tab" && b.trimestral) {
+      const tri = tabelaTrimestral(b, valores, ano, mes);
+      tabela(tri, (r, c) => tri.linhas[r][c]?.texto ?? "");
+    } else if (b.t === "tab") tabela(b, (r, c) => valores[`${b.id}:${r}:${c}`] ?? b.linhas[r][c]?.texto ?? "");
   }
 
   // ---------- rodapé ----------
