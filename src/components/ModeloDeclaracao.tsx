@@ -12,6 +12,7 @@ export interface ModeloSalvo {
   nomeModelo: string | null;
   atualizado: string | null;
   bytes: Uint8Array | null;
+  logo: Uint8Array | null; // do cabeçalho do PDF, quando o Word não tem
   regras: Regras;
   documentos: string[];
 }

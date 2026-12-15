@@ -2,14 +2,15 @@ import { NextResponse } from "next/server";
 import { lerSessao, podeAcessar, respostaNaoAutorizado } from "@/lib/auth";
 import { rtCompleto } from "@/lib/responsaveis";
 import { getSupabaseServerClient } from "@/lib/supabaseServer";
-import { chaveNome } from "@/lib/util";
+import { chaveNome, soDigitos } from "@/lib/util";
 
 export const runtime = "nodejs";
 
 /**
  * Assinatura do responsável técnico nas declarações em PDF: a imagem (PNG) e o CREA, guardados na
  * pasta privada "declaracoes/assinaturas/<nome>.png|.json" do Supabase (o repositório é público).
- * Vale para toda empresa que tem esse RT no cadastro, no lugar da assinatura do Word modelo.
+ * Vale para toda empresa que tem esse RT no cadastro, no lugar da assinatura do Word modelo. Sem a
+ * geral, vale a guardada só para a empresa (<cnpj>/assinatura.png|.json, ex.: Maxi).
  */
 const pasta = () => getSupabaseServerClient().storage.from("declaracoes");
 
@@ -26,12 +27,22 @@ interface Info {
 
 export async function GET(req: Request) {
   if (!lerSessao(req)) return respostaNaoAutorizado();
-  const rt = new URL(req.url).searchParams.get("rt");
+  const params = new URL(req.url).searchParams;
+  const rt = params.get("rt");
+  const cnpj = soDigitos(params.get("cnpj") ?? "");
   const k = chave(rt);
   if (!k) return NextResponse.json({ error: "Informe o RT." }, { status: 400 });
   try {
-    const [{ data: img }, { data: js }] = await Promise.all([pasta().download(`assinaturas/${k}.png`), pasta().download(`assinaturas/${k}.json`)]);
-    const info: Info = js ? JSON.parse(await js.text()) : {};
+    const ler = async (base: string) => {
+      const [{ data: img }, { data: js }] = await Promise.all([pasta().download(`${base}.png`), pasta().download(`${base}.json`)]);
+      return { img, info: (js ? JSON.parse(await js.text()) : {}) as Info };
+    };
+    let { img, info } = await ler(`assinaturas/${k}`);
+    if (!img && cnpj.length === 14) {
+      const daEmpresa = await ler(`${cnpj}/assinatura`);
+      // Só se for do RT atual do cadastro: a assinatura de um não pode sair com o nome de outro.
+      if (daEmpresa.img && chave(daEmpresa.info.nome) === k) ({ img, info } = daEmpresa);
+    }
     return NextResponse.json(
       {
         salva: !!img,

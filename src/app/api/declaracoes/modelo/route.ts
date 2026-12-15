@@ -30,7 +30,7 @@ export async function GET(req: Request) {
   const cnpj = soDigitos(new URL(req.url).searchParams.get("cnpj") ?? "");
   if (cnpj.length !== 14) return NextResponse.json({ error: "Informe o CNPJ." }, { status: 400 });
   try {
-    const [{ data: modelo }, cfg] = await Promise.all([pasta().download(`${cnpj}/modelo.docx`), lerConfig(cnpj)]);
+    const [{ data: modelo }, { data: logo }, cfg] = await Promise.all([pasta().download(`${cnpj}/modelo.docx`), pasta().download(`${cnpj}/logo.png`), lerConfig(cnpj)]);
     return NextResponse.json(
       {
         salvo: !!modelo,
@@ -39,6 +39,8 @@ export async function GET(req: Request) {
         regras: cfg.regras ?? {},
         documentos: cfg.documentos ?? [],
         modelo: modelo ? Buffer.from(await modelo.arrayBuffer()).toString("base64") : null,
+        // Logo do cabeçalho do PDF quando o Word não tem (ex.: Maxi).
+        logo: logo ? Buffer.from(await logo.arrayBuffer()).toString("base64") : null,
       },
       { headers: { "Cache-Control": "no-store" } }
     );

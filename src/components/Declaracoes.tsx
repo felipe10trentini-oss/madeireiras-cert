@@ -284,7 +284,7 @@ export function Declaracoes({ senha, sair }: { senha: string; sair: () => void }
         const j = r.ok ? await r.json() : null;
         if (!vivo) return;
         const bytes = j?.modelo ? deBase64(j.modelo) : null;
-        setModelo(j ? { salvo: !!j.salvo, nomeModelo: j.nomeModelo, atualizado: j.atualizado, bytes, regras: j.regras ?? {}, documentos: j.documentos ?? [] } : null);
+        setModelo(j ? { salvo: !!j.salvo, nomeModelo: j.nomeModelo, atualizado: j.atualizado, bytes, logo: j.logo ? deBase64(j.logo) : null, regras: j.regras ?? {}, documentos: j.documentos ?? [] } : null);
         setPadrao(bytes ? aprenderDoTexto(await textoDoModelo(bytes)).padrao : undefined);
         setCamposModelo(bytes ? await camposDoWord(bytes) : null);
         // Empresa sem modelo: abre a edição para carregar o Word.
@@ -298,22 +298,23 @@ export function Declaracoes({ senha, sair }: { senha: string; sair: () => void }
 
   // Assinatura do RT da empresa (pasta privada): entra no PDF no lugar da do Word modelo.
   const rtEmpresa = rtCompleto(empresa?.rt) ?? "";
-  const [assLida, setAssLida] = useState<{ rt: string; ass: AssinaturaRt | null } | null>(null);
-  const assRt = assLida?.rt === rtEmpresa ? assLida.ass : null;
+  const [assLida, setAssLida] = useState<{ de: string; ass: AssinaturaRt | null } | null>(null);
+  const assDe = `${rtEmpresa}|${soDigitos(cnpj)}`;
+  const assRt = assLida?.de === assDe ? assLida.ass : null;
   const [versaoAss, setVersaoAss] = useState(0);
   useEffect(() => {
     if (!rtEmpresa) return;
     let vivo = true;
-    fetch(`/api/declaracoes/assinatura?rt=${encodeURIComponent(rtEmpresa)}`, { headers: cabecalhoSenha(senha), cache: "no-store" })
+    fetch(`/api/declaracoes/assinatura?rt=${encodeURIComponent(rtEmpresa)}&cnpj=${soDigitos(cnpj)}`, { headers: cabecalhoSenha(senha), cache: "no-store" })
       .then(async (r) => {
         const j = r.ok ? await r.json() : null;
-        if (vivo) setAssLida({ rt: rtEmpresa, ass: j?.imagem ? { imagem: deBase64(j.imagem), nome: j.nome || rtEmpresa, crea: j.crea ?? "" } : null });
+        if (vivo) setAssLida({ de: assDe, ass: j?.imagem ? { imagem: deBase64(j.imagem), nome: j.nome || rtEmpresa, crea: j.crea ?? "" } : null });
       })
       .catch(() => undefined);
     return () => {
       vivo = false;
     };
-  }, [rtEmpresa, senha, versaoAss]);
+  }, [rtEmpresa, cnpj, assDe, senha, versaoAss]);
 
   // Último relatório do MAPA guardado da empresa (pasta privada): já vem carregado.
   useEffect(() => {
@@ -733,7 +734,10 @@ export function Declaracoes({ senha, sair }: { senha: string; sair: () => void }
       const doWord = await ativosDoModelo(modelo.bytes);
       // A assinatura do RT da empresa (com nome e CREA) vale mais que a do Word.
       const ativos = comAssinaturaRt(completarTimbre(doWord, empresa, rtCompleto(empresa?.rt)), automatico ? null : assRt);
-      cachePdf.current = { bytes: modelo.bytes, ass: assRt, ativos, fontes: await baixarFontes(), cor: await corDoLogo(ativos.logo) };
+      const cor = await corDoLogo(ativos.logo);
+      // Word sem logo no cabeçalho (Maxi): o guardado da empresa, sem mudar a cor do layout aprovado.
+      if (!ativos.logo && modelo.logo) ativos.logo = modelo.logo;
+      cachePdf.current = { bytes: modelo.bytes, ass: assRt, ativos, fontes: await baixarFontes(), cor };
     }
     const c = cachePdf.current;
     // LG: o layout novo na cor dela; as outras empresas: o mesmo layout, na cor do logo.
