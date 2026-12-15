@@ -179,6 +179,112 @@ export function juntarFrases(blocos: Bloco[]): Bloco[] {
   return out;
 }
 
+/** Tipo do rótulo de um item de lista: "1." "a)" "A." "•". */
+const tipoRotulo = (r: string) => (/^\d/.test(r) ? "n" : /^[a-z]/.test(r) ? "a" : /^[A-Z]/.test(r) ? "A" : "•");
+
+/**
+ * Mesmo desenho para todas as empresas (cada Word tinha os seus recuos): título centralizado, texto corrido
+ * com recuo só na 1ª linha, listas alinhadas por nível, sem espaço solto entre itens, e observação e
+ * registro antes da assinatura. Não muda texto nem os ids (os valores do mês continuam valendo).
+ */
+export function padronizar(blocos: Bloco[]): Bloco[] {
+  const bl = blocos.map((b): Bloco => {
+    if (b.t !== "p" || b.varia || b.rotulo) return b;
+    // rótulo digitado no texto ("a)\tNúmero de câmaras…")
+    const m = b.runs[0]?.t.match(/^\s*(\d{1,2}[.)]|[A-Za-z][.)]|•)\t+\s*/);
+    return m ? { ...b, rotulo: m[1], runs: [{ ...b.runs[0], t: b.runs[0].t.slice(m[0].length) }, ...b.runs.slice(1)] } : b;
+  });
+  const texto = (b: BlocoP) => textoRuns(b.runs).trim();
+  const negrito = (b: BlocoP) => b.runs.every((r) => r.b || !r.t.trim());
+  const destaque = (b: BlocoP) => !!texto(b) && texto(b).length < 110 && (negrito(b) || texto(b) === texto(b).toUpperCase());
+  const ehSub = (b: BlocoP) => /^\d+\.\d+/.test(b.rotulo || texto(b));
+  const ehSecao = (b: BlocoP) => !ehSub(b) && destaque(b) && (/^\d+[.)]?$/.test(b.rotulo ?? "") || (!b.rotulo && /^\d+[.)]\s/.test(texto(b))));
+
+  // observação / registro que ficou depois da assinatura: vai para antes dela
+  const iAss = bl.findIndex((b) => b.t === "p" && /^_{5,}$/.test(texto(b)));
+  if (iAss >= 0) {
+    const desce = bl.filter((b, i) => i > iAss && b.t === "p" && /^(obs|registro)\b/i.test(texto(b)));
+    if (desce.length) {
+      const fica = bl.filter((b) => !desce.includes(b));
+      fica.splice(iAss, 0, ...desce.flatMap((b): Bloco[] => [b, { t: "vazio" }]));
+      bl.splice(0, bl.length, ...fica);
+    }
+  }
+
+  // título do cronograma que ficou depois da sua tabela: vai para antes dela
+  for (let i = 1; i < bl.length; i++) {
+    const b = bl[i];
+    if (b.t !== "p" || bl[i - 1].t !== "tab" || !destaque(b) || !/CRONOGRAMA DOS TRATAMENTOS/i.test(texto(b))) continue;
+    if (bl.slice(i + 1).find((x) => x.t !== "vazio")?.t !== "tab") bl.splice(i - 1, 2, b, bl[i - 1]);
+  }
+  // pedaço de frase solto ("…por 271." / "km.") e item que perdeu a letra entre "b)" e "d)"
+  for (let i = 1; i < bl.length; i++) {
+    const b = bl[i];
+    const a = bl[i - 1];
+    if (b.t !== "p" || a.t !== "p" || b.rotulo || !a.rotulo || b.varia || a.varia || !texto(b)) continue;
+    if (/^[a-zà-ú]{1,6}\.?$/.test(texto(b))) {
+      const fim = a.runs[a.runs.length - 1];
+      bl.splice(i - 1, 2, { ...a, runs: [...a.runs.slice(0, -1), { ...fim, t: `${fim.t.trimEnd().replace(/\.$/, "")} ${texto(b)}` }] });
+      i--;
+      continue;
+    }
+    const d = bl.slice(i + 1).find((x) => x.t !== "vazio");
+    const la = a.rotulo.match(/^([a-z])([.)])$/i);
+    const ld = d?.t === "p" ? d.rotulo?.match(/^([a-z])([.)])$/i) : null;
+    if (la && ld && ld[1].charCodeAt(0) === la[1].charCodeAt(0) + 2) bl[i] = { ...b, rotulo: String.fromCharCode(la[1].charCodeAt(0) + 1) + la[2] };
+  }
+
+  const out: Bloco[] = [];
+  let secao = false;
+  let sub = false;
+  let pilha: string[] = [];
+  for (const b of bl) {
+    if (b.t !== "p") {
+      if (b.t !== "vazio") pilha = b.t === "img" ? pilha : [];
+      out.push(b);
+      continue;
+    }
+    const s = texto(b);
+    if (!s) continue;
+    if (!secao && !ehSecao(b) && /^(programação|plano de trabalho|ref\b|registro\b.*\bref\b)/i.test(s) && !b.rotulo) {
+      out.push({ ...b, centro: true, recuo: 0, primeira: 0, runs: b.runs.map((r, i) => ({ t: i === 0 ? r.t.trimStart() : r.t, b: true })) });
+      continue;
+    }
+    if (ehSecao(b)) {
+      secao = true;
+      sub = false;
+      pilha = [];
+      out.push({ ...b, centro: false, recuo: 0, primeira: 0 });
+      continue;
+    }
+    if (!secao || b.centro || b.direita || /^_{5,}$/.test(s)) {
+      out.push(b);
+      continue;
+    }
+    if (ehSub(b)) {
+      sub = true;
+      pilha = [];
+      out.push({ ...b, recuo: 14, primeira: 0 });
+      continue;
+    }
+    if (b.rotulo) {
+      const tipo = tipoRotulo(b.rotulo);
+      const n = pilha.indexOf(tipo);
+      const mesmo = n >= 0 && n === pilha.length - 1;
+      pilha = n >= 0 ? pilha.slice(0, n + 1) : [...pilha, tipo];
+      // espaço solto entre dois itens da mesma lista
+      while (mesmo && out[out.length - 1]?.t === "vazio") out.pop();
+      out.push({ ...b, recuo: 28 + (pilha.length - 1) * 20, primeira: 0 });
+      continue;
+    }
+    if (/^(obs|registro)\b/i.test(s)) out.push({ ...b, recuo: sub && pilha.length ? 28 : 0, primeira: 0 });
+    else if (s.length > 90) out.push({ ...b, recuo: 0, primeira: 28, just: true });
+    else if (!destaque(b)) out.push({ ...b, recuo: sub ? 28 : 0, primeira: sub ? 0 : 28 });
+    else out.push(b);
+  }
+  return out;
+}
+
 export interface ParteEditavel {
   chave: string;
   /** Texto original (dezembro/2026). */

@@ -4,7 +4,7 @@
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb, type PDFFont, type PDFImage, type PDFPage } from "pdf-lib";
 import type { FontesPdf } from "./declaracaoLgPdf";
-import { comMes, juntarFrases, nomeArquivo, tabelaTrimestral, textoRuns, totaisDasTabelas, type BlocoTab, type ModeloProgramacao, type Run } from "./programacao";
+import { comMes, juntarFrases, nomeArquivo, padronizar, tabelaTrimestral, textoRuns, totaisDasTabelas, type BlocoTab, type ModeloProgramacao, type Run } from "./programacao";
 import { pad2 } from "./util";
 
 const A4 = { w: 595.28, h: 841.89 };
@@ -39,6 +39,18 @@ interface Palavra {
 }
 
 export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: FontesPdf): Promise<Uint8Array> {
+  const normal = await montarPdf(d, fontes, 1);
+  if (!normal.sobra) return normal.pdf;
+  // só a assinatura (ou o registro) passou para a última página: figuras um pouco menores para caber
+  for (const escala of [0.88, 0.76]) {
+    const r = await montarPdf(d, fontes, escala);
+    if (!r.sobra) return r.pdf;
+  }
+  return normal.pdf;
+}
+
+/** `sobra`: a última página ficou só com observação, registro e assinatura. */
+async function montarPdf(d: DadosProgramacaoPdf, fontes: FontesPdf, escalaFig: number): Promise<{ pdf: Uint8Array; sobra: boolean }> {
   const { modelo: m, ano, mes } = d;
   const valores = { ...d.valores, ...totaisDasTabelas(d.modelo, d.valores) };
   const doc = await PDFDocument.create();
@@ -266,7 +278,22 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
     });
     larg = larg.map((v, i) => Math.max(v, natural[i]));
     const somaL = larg.reduce((s, v) => s + v, 0);
-    if (somaL > LARG) larg = larg.map((v) => (v / somaL) * LARG);
+    if (somaL > LARG) {
+      // encolhe só o que sobra além da maior palavra de cada coluna (para "TRATAMENTO" não vazar da célula)
+      const minimo = Array.from({ length: nCol }, () => 24);
+      b.linhas.forEach((l, r) => {
+        let col = 0;
+        l.forEach((c, ci) => {
+          const f = c.b || r === 0 ? fb : fr;
+          if ((c.span ?? 1) === 1 && col < nCol) for (const p of limpa(texto(r, ci)).split(/\s+/)) minimo[col] = Math.max(minimo[col], f.widthOfTextAtSize(p, tam) + 10);
+          col += c.span ?? 1;
+        });
+      });
+      const folga = larg.reduce((s, v, i) => s + Math.max(0, v - minimo[i]), 0);
+      const f = folga >= somaL - LARG ? (somaL - LARG) / folga : 0;
+      const parelho = larg.map((v) => (v / somaL) * LARG);
+      larg = f && parelho.some((v, i) => v < minimo[i] - 8) ? larg.map((v, i) => v - Math.max(0, v - minimo[i]) * f) : parelho;
+    }
     const total = Math.min(LARG, somaL);
     const x0 = ME + (LARG - total) / 2;
     const lh = tam * 1.3;
@@ -315,6 +342,10 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
     }
     y += 8;
   }
+  /** Altura aproximada da tabela (linhas de uma ou duas linhas de texto), para não partir as curtas. */
+  function alturaTabela(b: BlocoTab) {
+    return b.linhas.reduce((s, l, r) => s + (r === 0 || l.some((c) => c.texto.length > 34) ? 33 : 20.5), 0);
+  }
   function quebrar(s: string, f: PDFFont, tam: number, larg: number): string[] {
     const out: string[] = [];
     let atual = "";
@@ -332,8 +363,9 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
 
   // ---------- corpo ----------
   novaPagina();
-  const blocos = juntarFrases(m.blocos);
+  const blocos = padronizar(juntarFrases(m.blocos));
   let secaoVista = false;
+  let pagConteudo = 1; // última página com tabela, figura ou texto do corpo
   const runsDe = (b: Extract<(typeof blocos)[number], { t: "p" }>) => {
     const val = b.varia ? valores[b.id] : undefined;
     return val != null && val !== textoRuns(b.runs) ? [{ t: val, b: b.runs.length > 0 && b.runs.every((r) => r.b || !r.t.trim()) }] : b.runs;
@@ -421,10 +453,11 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
         (/^\d+[.)]?$/.test(rot) || (!rot && /^\d+[.)]\s/.test(texto)) || (!rot && maiusc && todoNegrito && (b.recuo ?? 0) < 20 && !/:/.test(texto)));
       const sub = titulo && !principal && !b.centro && (/^\d+\.\d+/.test(rot) || /^\d+\.\d+/.test(texto));
       if (principal) secaoVista = true;
+      const fecho = /^(obs|registro)\b/i.test(texto);
       // título junto do que vem depois (tabela ou imagem não ficam sozinhas na outra página)
       let prox = blocos[i + 1];
       for (let j = i + 1; prox && prox.t === "vazio"; j++) prox = blocos[j + 1];
-      const junto = prox?.t === "tab" ? 110 : prox?.t === "img" ? 170 : TAM * ENTRE * 3;
+      const junto = prox?.t === "tab" ? (prox.trimestral || prox.linhas.length > 24 ? 110 : 40 + alturaTabela(prox)) : prox?.t === "img" ? 170 : TAM * ENTRE * 3;
       if (titulo && !cabe(junto + (principal ? 16 : 0))) novaPagina();
       // registro do MAPA: em destaque
       if (/^registro\s+m\.?\s*a\.?\s*p\.?\s*a\b/i.test(texto)) {
@@ -447,6 +480,7 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
       } else {
         paragrafo(runs, { recuo: b.recuo ?? 0, primeira: b.primeira ?? 0, rotulo: b.rotulo, centro: b.centro, direita: b.direita, just: b.just, antes: titulo ? 2 : 0 });
       }
+      if (!fecho) pagConteudo = paginas.length;
       continue;
     }
     if (b.t === "img") {
@@ -454,7 +488,7 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
       if (!im) continue;
       let w = (b.w ?? im.width * 0.75) * k;
       let h = (b.h ?? im.height * 0.75) * k;
-      const esc = Math.min(1, LARG / w, (FIM - 140) / h);
+      const esc = Math.min(1, LARG / w, (FIM - 140) / h) * escalaFig;
       w *= esc;
       h *= esc;
       if (!cabe(h + 6)) {
@@ -468,12 +502,14 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
       pg.drawImage(im, { x, y: A4.h - y - h, width: w, height: h });
       pg.drawRectangle({ x, y: A4.h - y - h, width: w, height: h, borderColor: LINHA, borderWidth: 0.5 });
       y += h + 8;
+      pagConteudo = paginas.length;
       continue;
     }
     if (b.t === "tab" && b.trimestral) {
       const tri = tabelaTrimestral(b, valores, ano, mes);
       tabela(tri, (r, c) => tri.linhas[r][c]?.texto ?? "");
     } else if (b.t === "tab") tabela(b, (r, c) => valores[`${b.id}:${r}:${c}`] ?? b.linhas[r][c]?.texto ?? "");
+    pagConteudo = paginas.length;
   }
 
   // ---------- rodapé ----------
@@ -496,5 +532,5 @@ export async function gerarPdfProgramacao(d: DadosProgramacaoPdf, fontes: Fontes
     p.drawText(pag, { x: xPag + 6, y: 24, size: 7.5, font: fb, color: BRANCO });
     p.drawText(gerado, { x: xPag - 8 - fr.widthOfTextAtSize(gerado, 7), y: 24, size: 7, font: fr, color: CINZA });
   });
-  return doc.save();
+  return { pdf: await doc.save(), sobra: paginas.length > pagConteudo };
 }
