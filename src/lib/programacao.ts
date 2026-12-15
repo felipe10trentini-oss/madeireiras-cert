@@ -282,7 +282,14 @@ export function padronizar(blocos: Bloco[]): Bloco[] {
     else if (!destaque(b)) out.push({ ...b, recuo: sub ? 28 : 0, primeira: sub ? 0 : 28 });
     else out.push(b);
   }
-  return out;
+  // espaço solto logo abaixo de um título
+  return out.filter((b, i) => {
+    if (b.t !== "vazio") return true;
+    let a = i - 1;
+    while (a >= 0 && out[a].t === "vazio") a--;
+    const t = out[a];
+    return !(t?.t === "p" && (ehSecao(t) || (ehSub(t) && destaque(t))));
+  });
 }
 
 export interface ParteEditavel {

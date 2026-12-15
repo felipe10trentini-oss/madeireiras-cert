@@ -450,7 +450,7 @@ async function montarPdf(d: DadosProgramacaoPdf, fontes: FontesPdf, escalaFig: n
       const rot = (b.rotulo ?? "").trim();
       const principal =
         titulo && !b.centro && !/^registro/i.test(texto) &&
-        (/^\d+[.)]?$/.test(rot) || (!rot && /^\d+[.)]\s/.test(texto)) || (!rot && maiusc && todoNegrito && (b.recuo ?? 0) < 20 && !/:/.test(texto)));
+        (/^\d+[.)]?$/.test(rot) || (!rot && /^\d+[.)]\s/.test(texto)) || (!rot && !/^\d+\.\d+/.test(texto) && maiusc && todoNegrito && (b.recuo ?? 0) < 20 && !/:/.test(texto)));
       const sub = titulo && !principal && !b.centro && (/^\d+\.\d+/.test(rot) || /^\d+\.\d+/.test(texto));
       if (principal) secaoVista = true;
       const fecho = /^(obs|registro)\b/i.test(texto);
