@@ -365,6 +365,7 @@ async function montarPdf(d: DadosProgramacaoPdf, fontes: FontesPdf, escalaFig: n
   novaPagina();
   const blocos = padronizar(juntarFrases(m.blocos));
   let secaoVista = false;
+  let fimFigura = 0; // pé da última figura (a linha da assinatura encosta nele)
   let pagConteudo = 1; // última página com tabela, figura ou texto do corpo
   const runsDe = (b: Extract<(typeof blocos)[number], { t: "p" }>) => {
     const val = b.varia ? valores[b.id] : undefined;
@@ -385,16 +386,25 @@ async function montarPdf(d: DadosProgramacaoPdf, fontes: FontesPdf, escalaFig: n
       }
       const refs = grupo.filter((t) => /^ref\b/i.test(t));
       const tits = grupo.filter((t) => !/^ref\b/i.test(t));
-      const lTit = tits.flatMap((t) => quebrar(t, fb, 12, LARG - 40));
-      const hBox = 18 + lTit.length * 16 + (refs.length ? 26 : 0) + 6;
+      // linhas de tamanho parecido (sem uma palavra sozinha na última)
+      const lTit = tits.flatMap((t) => {
+        const n = quebrar(t, fb, 12, LARG - 40).length;
+        let larg = LARG - 40;
+        while (n > 1 && quebrar(t, fb, 12, larg - 5).length === n && larg > 100) larg -= 5;
+        return quebrar(t, fb, 12, larg);
+      });
+      // mesma folga (14) em cima e embaixo: da altura das maiúsculas até a última linha ou a faixa da REF
+      const CAP = 8.6;
+      const hBox = 28 + (lTit.length ? CAP + (lTit.length - 1) * 16 : 0) + (lTit.length && refs.length ? 9 : 0) + (refs.length ? refs.length * 26 - 7 : 0);
       garantir(hBox + 10);
       pg.drawRectangle({ x: ME, y: A4.h - y - hBox, width: LARG, height: hBox, color: COR_CLARA });
       pg.drawRectangle({ x: ME, y: A4.h - y - hBox, width: 3.5, height: hBox, color: COR });
-      let yy = y + 14;
+      let yy = y + 14 - (lTit.length ? 0.76 : 0);
       for (const t of lTit) {
         escrever(t, ME + (LARG - fb.widthOfTextAtSize(t, 12)) / 2, yy, 12, fb, COR);
         yy += 16;
       }
+      if (lTit.length && refs.length) yy += 2.4;
       for (const t of refs) {
         const wt = fb.widthOfTextAtSize(t, 10);
         const xP = ME + (LARG - wt) / 2 - 12;
@@ -427,8 +437,15 @@ async function montarPdf(d: DadosProgramacaoPdf, fontes: FontesPdf, escalaFig: n
           j++;
         }
         if (abaixo.length) {
-          garantir(50 + abaixo.length * 12);
-          y += 30;
+          // com a assinatura desenhada logo acima, a linha fica encostada nela
+          let ant = i - 1;
+          while (blocos[ant]?.t === "vazio") ant--;
+          const fig = blocos[ant];
+          if (fig?.t === "img" && (fig.w ?? 999) < 200) y = fimFigura;
+          else {
+            garantir(50 + abaixo.length * 12);
+            y += 30;
+          }
           const wl = 190;
           pg.drawLine({ start: { x: ME + (LARG - wl) / 2, y: A4.h - y }, end: { x: ME + (LARG + wl) / 2, y: A4.h - y }, thickness: 0.7, color: PRETO });
           y += 4;
@@ -491,7 +508,15 @@ async function montarPdf(d: DadosProgramacaoPdf, fontes: FontesPdf, escalaFig: n
       const esc = Math.min(1, LARG / w, (FIM - 140) / h) * escalaFig;
       w *= esc;
       h *= esc;
-      if (!cabe(h + 6)) {
+      // contorno só em mapas e croquis: a assinatura (figura pequena logo acima da linha "_____") fica sem
+      let seg = i + 1;
+      while (blocos[seg]?.t === "vazio") seg++;
+      const q = blocos[seg];
+      const assinatura = w < 200 && q?.t === "p" && /^_{5,}$/.test(textoRuns(q.runs).trim());
+      if (assinatura) {
+        y += 10;
+        garantir(h + 60); // assinatura, linha e nome na mesma página
+      } else if (!cabe(h + 6)) {
         const resto = FIM - y - 6;
         if (resto > h * 0.7) {
           w *= resto / h;
@@ -500,15 +525,8 @@ async function montarPdf(d: DadosProgramacaoPdf, fontes: FontesPdf, escalaFig: n
       }
       const x = b.centro === false ? ME : ME + (LARG - w) / 2;
       pg.drawImage(im, { x, y: A4.h - y - h, width: w, height: h });
-      // contorno só em mapas e croquis: a assinatura (figura pequena junto da linha "_____") fica sem
-      const vizinho = (passo: number) => {
-        let j = i + passo;
-        while (blocos[j]?.t === "vazio") j += passo;
-        const q = blocos[j];
-        return q?.t === "p" && /^_{5,}$/.test(textoRuns(q.runs).trim());
-      };
-      const assinatura = w < 200 && (vizinho(1) || vizinho(-1));
       if (!assinatura) pg.drawRectangle({ x, y: A4.h - y - h, width: w, height: h, borderColor: LINHA, borderWidth: 0.5 });
+      fimFigura = y + h + 2;
       y += h + 8;
       pagConteudo = paginas.length;
       continue;

@@ -211,6 +211,25 @@ export function padronizar(blocos: Bloco[]): Bloco[] {
     }
   }
 
+  // assinatura (figura) que ficou embaixo da linha "_____": vai para cima dela
+  const iLinha = bl.findIndex((b) => b.t === "p" && /^_{5,}$/.test(texto(b)));
+  if (iLinha >= 0) {
+    let j = iLinha + 1;
+    while (bl[j]?.t === "vazio") j++;
+    const fig = bl[j];
+    if (fig?.t === "img" && (fig.w ?? 999) < 200) bl.splice(iLinha, j - iLinha + 1, fig, bl[iLinha]);
+  }
+  // mapa entre o penúltimo e o último item do roteiro ("8." mapa "9."): vai para depois do último
+  for (let i = 1; i < bl.length - 1; i++) {
+    const a = bl[i - 1];
+    const fig = bl[i];
+    const c = bl[i + 1];
+    if (a.t !== "p" || fig.t !== "img" || c.t !== "p") continue;
+    const num = (b?: Bloco) => (b?.t === "p" ? Number(b.rotulo?.match(/^(\d{1,2})[.)]$/)?.[1] ?? 0) : 0);
+    const n = num(a);
+    if (n && !destaque(a) && !destaque(c) && num(c) === n + 1 && num(bl[i + 2]) !== n + 2) bl.splice(i, 2, c, fig);
+  }
+
   // título do cronograma que ficou depois da sua tabela: vai para antes dela
   for (let i = 1; i < bl.length; i++) {
     const b = bl[i];
