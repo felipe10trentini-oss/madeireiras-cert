@@ -20,6 +20,7 @@ import {
 import type { MadeireiraSalva } from "@/lib/madeireirasDb";
 import { aplicar, regraLegivel, type Fonte } from "@/lib/aprenderRemessa";
 import type { CertificadoMestre } from "@/lib/certificadoMestre";
+import { CNPJ_MADEPAR, declaracaoDoConsolidado, lerConsolidado } from "@/lib/declaracaoConsolidado";
 import { aplicarPadrao, aprenderDoTexto, type PadraoDeclaracao } from "@/lib/modeloDeclaracao";
 import type { CartaCorrecao, NotaFiscal } from "@/lib/notaFiscal";
 import { lerPlanilhaDR, type LinhaDR } from "@/lib/planilhaDR";
@@ -462,6 +463,8 @@ export function Declaracoes({ senha, sair }: { senha: string; sair: () => void }
     const notas: { f: File; nf: NotaFiscal }[] = [];
     const bls: { f: File; bl: DadosBL }[] = [];
     const novosMestres: MestreLido[] = [];
+    // Madepar: a declaração é do certificado consolidado, que já traz comprador, volumes, notas e ciclos.
+    const doConsolidado: Item[] = [];
     const erros: Item[] = [];
     for (const f of textos) for (const bl of blsDoTexto(await f.text())) bls.push({ f, bl });
     for (const f of pdfs) {
@@ -471,7 +474,11 @@ export function Declaracoes({ senha, sair }: { senha: string; sair: () => void }
         const res = await fetch("/api/declaracoes/nf", { method: "POST", headers: cabecalhoSenha(senha), body: form });
         if (res.status === 401) return sair();
         const j = await res.json();
-        if (!res.ok) erros.push({ arquivoNf: f.name, nf: null, erro: j.error ?? "Não consegui ler este PDF.", dados: null, avisos: [], arquivo: "" });
+        const con = res.ok && soDigitos(cnpj) === CNPJ_MADEPAR ? lerConsolidado(j.texto ?? "") : null;
+        if (con) {
+          if (soDigitos(con.cnpj) !== CNPJ_MADEPAR) erros.push({ arquivoNf: f.name, nf: null, erro: "Este certificado consolidado é de outra empresa.", dados: null, avisos: [], arquivo: "" });
+          else doConsolidado.push({ arquivoNf: f.name, nf: null, ...declaracaoDoConsolidado(con, empresa, hojeBR()) });
+        } else if (!res.ok) erros.push({ arquivoNf: f.name, nf: null, erro: j.error ?? "Não consegui ler este PDF.", dados: null, avisos: [], arquivo: "" });
         else if (j.nf) notas.push({ f, nf: j.nf });
         else if (j.mestre) novosMestres.push({ mestre: j.mestre, texto: j.texto ?? "" });
         // BL/booking/packing list/pedido: pedido com vários clientes vira uma declaração por cliente.
@@ -495,13 +502,13 @@ export function Declaracoes({ senha, sair }: { senha: string; sair: () => void }
     // O print colado depois do BL (ou o BL solto depois do print) completa a declaração aberta, que ainda não tem ciclo.
     const aberta = itens[sel];
     const velho = aberta?.mann && !aberta.nf && aberta.mann.bls.length === 1 && !aberta.mann.ciclos?.length ? aberta.mann.bls[0] : null;
-    if (!notas.length && blsJuntos.length === 1 && velho && podeJuntar(velho, blsJuntos[0].bl) && !(velho.pedido ? blsJuntos[0].bl : velho).ciclos.length) {
+    if (!notas.length && !doConsolidado.length && blsJuntos.length === 1 && velho && podeJuntar(velho, blsJuntos[0].bl) && !(velho.pedido ? blsJuntos[0].bl : velho).ciclos.length) {
       const nova = montarMann(`${aberta.arquivoNf} + ${blsJuntos[0].f.name}`, null, [juntarDocumentos(velho, blsJuntos[0].bl)], aberta.dados?.data ?? hoje);
       setItens((xs) => [...xs.map((x, j) => (j === sel ? nova : x)), ...erros]);
       setCarregando(false);
       return;
     }
-    const out: Item[] = [];
+    const out: Item[] = [...doConsolidado];
     if (notas.length) {
       // BL junto com a nota: vai para a nota do mesmo ciclo (ou para a única nota da leva).
       for (const { f, nf } of notas) {
@@ -514,7 +521,7 @@ export function Declaracoes({ senha, sair }: { senha: string; sair: () => void }
     // As que já estavam: a mesma nota de novo troca a anterior; com mestre novo, refaz as automáticas.
     const numeros = new Set(out.map((x) => x.nf?.numero).filter(Boolean));
     const ficam = itens
-      .filter((x) => !(x.nf?.numero && numeros.has(x.nf.numero)) && !x.erro)
+      .filter((x) => !(x.nf?.numero && numeros.has(x.nf.numero)) && !x.erro && !doConsolidado.some((c) => c.arquivoNf === x.arquivoNf))
       .map((x) => (x.mann && (novosMestres.length || rel !== relatorio) ? remontar(x, mestres, rel?.linhas ?? null) : x));
     if (!out.length && novosMestres.length && !ficam.some((x) => x.mann)) {
       setToast(`${novosMestres.length} certificado(s) mestre(s) lido(s): solte agora a nota fiscal ou o BL do cliente.`);
@@ -909,7 +916,13 @@ export function Declaracoes({ senha, sair }: { senha: string; sair: () => void }
       {cnpj && !semModelo && mann && (
         <>
           <SoltarArquivos
-            titulo={carregando ? "Lendo os documentos…" : "Arraste a nota fiscal (ou o BL / packing list) e o relatório do MAPA"}
+            titulo={
+              carregando
+                ? "Lendo os documentos…"
+                : soDigitos(cnpj) === CNPJ_MADEPAR
+                  ? "Arraste o certificado consolidado (PDF)"
+                  : "Arraste a nota fiscal (ou o BL / packing list) e o relatório do MAPA"
+            }
             dica={
               <>
                 Solte aqui a <b>nota fiscal</b> e/ou o <b>BL, booking ou packing list</b> (PDF) e o <b>relatório do MAPA</b> da empresa (.xlsx, o de
