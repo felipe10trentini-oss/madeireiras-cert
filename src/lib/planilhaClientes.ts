@@ -2,6 +2,7 @@
 // (tomador). Lida no navegador, como as outras planilhas do projeto.
 import ExcelJS from "exceljs";
 import type { Tomador } from "./relatorio";
+import { mesmoLocal } from "./certificado";
 import { soDigitos } from "./util";
 
 export interface LeituraClientes {
@@ -24,7 +25,7 @@ function texto(valor: ExcelJS.CellValue): string | null {
   return t === "" ? null : t;
 }
 
-type CampoCliente = "apelido" | "nome" | "cnpj" | "endereco" | "email" | "telefone" | "enderecoEscritorio" | "localTratamento";
+type CampoCliente = "apelido" | "nome" | "cnpj" | "endereco" | "email" | "telefone" | "enderecoEscritorio" | "enderecoTratamento" | "localTratamento";
 
 const COLUNAS: Record<string, CampoCliente> = {
   cliente: "apelido",
@@ -35,8 +36,19 @@ const COLUNAS: Record<string, CampoCliente> = {
   email: "email",
   telefone: "telefone",
   "endereco escritorio": "enderecoEscritorio",
+  "endereco do escritorio": "enderecoEscritorio",
+  "endereco do contratante": "enderecoEscritorio",
+  "endereco contratante": "enderecoEscritorio",
+  "endereco do tratamento": "enderecoTratamento",
+  "endereco de tratamento": "enderecoTratamento",
   "local de tratamento": "localTratamento",
 };
+
+/** O tratamento é no endereço do contratante? Mesma rua e mesmo número (o CEP e o "Bairro" variam entre as colunas). */
+function mesmoEndereco(a: string, b: string): boolean {
+  const numero = (s: string) => s.replace(/CEP:?\s*[\d.]+-?\s*\d*/gi, " ").match(/\d+/)?.[0] ?? "";
+  return mesmoLocal(a, b) && numero(a) === numero(b);
+}
 
 /** Lê a aba DADOS (ou a primeira) achando as colunas pelo cabeçalho. */
 export async function lerPlanilhaClientes(buffer: ArrayBuffer | Buffer): Promise<LeituraClientes> {
@@ -60,12 +72,19 @@ export async function lerPlanilhaClientes(buffer: ArrayBuffer | Buffer): Promise
     }
   }
   if (cabecalho < 0) throw new Error('Não encontrei as colunas "Nome" e "CNPJ" no topo da planilha.');
+  const tem = (c: CampoCliente) => [...colunas.values()].includes(c);
+  // Sem isto os clientes entravam com o endereço vazio (títulos das colunas trocados na planilha).
+  if (!tem("endereco") && !tem("enderecoEscritorio") && !tem("enderecoTratamento")) {
+    throw new Error('Não encontrei a coluna do endereço: use "Endereço do contratante" e "Endereço do tratamento" no topo da planilha.');
+  }
 
   // Mesmo CNPJ em mais de uma linha (outro local de tratamento: "Bobipar (novo endereço)", "ALR Toledo"):
   // o tomador é um só. 2.3 = endereço do escritório/sede (cartão CNPJ, com CEP) de qualquer uma das linhas
   // (as de "novo endereço" vêm sem ele); só sem nenhum escritório vale o local da 1ª linha. Telefone e
-  // e-mail: o 1º preenchido. O local do tratamento (3.2) vem sempre do comunicado.
-  const porCnpj = new Map<string, Tomador & { escritorio: string; local: string }>();
+  // e-mail: o 1º preenchido. O local do tratamento (3.2) do certificado vem sempre do comunicado.
+  // Coluna "Endereço do tratamento": vira o local de tratamento do cliente (comunicado e declaração) quando
+  // é um só e não é o do contratante; com dois ou mais, o site não tem como escolher (fica como está).
+  const porCnpj = new Map<string, Tomador & { escritorio: string; local: string; tratamentos: string[] }>();
   let ignoradas = 0;
   for (let r = cabecalho + 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r);
@@ -82,18 +101,26 @@ export async function lerPlanilhaClientes(buffer: ArrayBuffer | Buffer): Promise
     // Vários telefones: o certificado separa com " / ".
     const telefone = (d.telefone ?? "").replace(/\s*\/\s*/g, " / ");
     const antes = porCnpj.get(cnpj);
+    const tratamentos = [...(antes?.tratamentos ?? [])];
+    const trat = (d.enderecoTratamento ?? "").replace(/\s+/g, " ");
+    if (trat && !tratamentos.some((x) => mesmoEndereco(x, trat))) tratamentos.push(trat);
     porCnpj.set(cnpj, {
       razao: antes?.razao ?? d.nome,
       cnpj: antes?.cnpj ?? d.cnpj!,
       endereco: "",
       escritorio: antes?.escritorio || d.enderecoEscritorio || "",
-      local: antes?.local || d.endereco || "",
+      local: antes?.local || d.endereco || trat,
+      tratamentos,
       telefone: antes?.telefone || telefone,
       email: antes?.email || d.email || "",
       // Só com a coluna "Local de tratamento" na planilha (sem ela, fica o já cadastrado).
-      ...([...colunas.values()].includes("localTratamento") && { localTratamento: antes?.localTratamento || d.localTratamento || "" }),
+      ...(tem("localTratamento") && { localTratamento: antes?.localTratamento || d.localTratamento || "" }),
     });
   }
-  const clientes: Tomador[] = [...porCnpj.values()].map(({ escritorio, local, ...t }) => ({ ...t, endereco: escritorio || local }));
+  const clientes: Tomador[] = [...porCnpj.values()].map(({ escritorio, local, tratamentos, ...t }) => ({
+    ...t,
+    endereco: escritorio || local,
+    ...(!t.localTratamento && escritorio && tratamentos.length === 1 && !mesmoEndereco(tratamentos[0], escritorio) && { localTratamento: tratamentos[0] }),
+  }));
   return { clientes, ignoradas };
 }

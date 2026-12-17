@@ -253,7 +253,8 @@ export async function sincronizarTomadores(
     const chave = soDigitos(bruto.cnpj);
     // Planilha sem a coluna do local (undefined): fica o já cadastrado; em branco no formulário apaga.
     const local = bruto.localTratamento ?? antigos[chave]?.localTratamento;
-    const c: Tomador = { ...bruto, endereco: snMinusculo(bruto.endereco), ...(local != null && { localTratamento: snMinusculo(local) }) };
+    // Endereço em branco não apaga o já cadastrado.
+    const c: Tomador = { ...bruto, endereco: snMinusculo(bruto.endereco) || (antigos[chave]?.endereco ?? ""), ...(local != null && { localTratamento: snMinusculo(local) }) };
     // A própria prestadora aparece na planilha como cliente: não é tomador dela mesma.
     if (chave === soDigitos(prestadora.cnpj)) {
       resumo.ignoradas++;

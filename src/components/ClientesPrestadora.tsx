@@ -15,6 +15,7 @@ const NOME_CAMPO: Record<string, string> = {
   endereco: "endereço",
   telefone: "telefone",
   email: "e-mail",
+  localTratamento: "local de tratamento",
 };
 
 interface Props {
@@ -77,8 +78,8 @@ export function ClientesPrestadora({ senha, empresas, onAplicado }: Props) {
       </div>
       <div className="card" style={{ marginBottom: 22 }}>
         <p className="hint" style={{ marginTop: 0 }}>
-          Colunas: <b>Cliente</b>, <b>Nome</b>, <b>CNPJ</b>, <b>Endereço</b>, <b>E-mail</b>, <b>Telefone</b> e{" "}
-          <b>Endereço escritório</b>. O site compara pelo <b>CNPJ</b>: cadastra os novos e atualiza os que mudaram. Nenhum
+          Colunas: <b>Cliente</b>, <b>Nome</b>, <b>CNPJ</b>, <b>Endereço do tratamento</b>, <b>E-mail</b>,{" "}
+          <b>Telefone</b> e <b>Endereço do contratante</b>. O site compara pelo <b>CNPJ</b>: cadastra os novos e atualiza os que mudaram. Nenhum
           cliente é apagado. Eles completam endereço, telefone e e-mail do tomador no certificado.
         </p>
 
