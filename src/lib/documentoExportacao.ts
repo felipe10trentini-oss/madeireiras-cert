@@ -93,7 +93,8 @@ export function lerDocumentoExportacao(texto: string): DocumentoExportacaoLido {
   }
 
   // Destinatário: a 1ª empresa depois do endereço do exportador; sem CNPJ, o que vem depois do rótulo CONSIGNEE.
-  let destinatario: string | null = debaixo(/CONSIGNEE/);
+  // "CONSIGNATARIO" na lista de empaque em espanhol (Alpha Química).
+  let destinatario: string | null = debaixo(/CONSIGNEE|CONSIGNATARIO/);
   if (!destinatario && fimExportador >= 0) {
     for (let k = fimExportador + 1; k < Math.min(ls.length, fimExportador + 14); k++) {
       const l = ls[k].split("\t")[0].trim();
@@ -154,7 +155,7 @@ export function lerDocumentoExportacao(texto: string): DocumentoExportacaoLido {
   // estrangeiro que mais se repete; no packing list, o país do destinatário.
   let destino: string | null =
     rstDados?.destino ??
-    naLinha(/Port of Discharge|Place of Delivery/) ??
+    naLinha(/Port of Discharge|Place of Delivery|Lugar de Destino|Puerto de Destino/) ??
     plano.match(/\bPort of Discharge\s+([A-Z][A-Z ,.]+?)(?:\s{2,}|\s+(?:Place|Marks|$))/)?.[1]?.trim() ?? null;
   const comCodigo = ls.filter((l) => /\(([A-Z]{5})\)\s*$/.test(l) && !/^(ITAJA|PARANAGU|SANTOS|NAVEGANTES|ITAPO|RIO GRANDE|S[AÃ]O FRANCISCO)/i.test(l));
   if (comCodigo.length) destino = comCodigo[comCodigo.length - 1];
@@ -213,10 +214,10 @@ export function lerDocumentoExportacao(texto: string): DocumentoExportacaoLido {
     plano.match(/\bINVOICE\s*(?:N[º°o.]*|#)?\s*:?\s*([A-Z0-9]{1,6}(?:\/[A-Z0-9]{1,6}){1,3})\b/i)?.[1] ??
     plano.match(/\b([A-Z]{1,5}\/[A-Z]{1,5}\/\d{2,4}\/\d{4})\b/)?.[1] ??
     // Packing list/commercial invoice com o nº no cabeçalho: "N.º: AQ1492026" (é o da invoice).
-    (/PACKING LIST|COMMERCIAL INVOICE/i.test(plano) ? plano.match(/\bN[º°o.]*\s*:\s*([A-Z]{1,5}\d{5,12})\b/)?.[1] : null) ??
+    (/PACKING LIST|COMMERCIAL INVOICE|LISTA DE EMPAQUE|FACTURA COMERCIAL/i.test(plano) ? plano.match(/\bN[º°o.]*\s*:\s*([A-Z]{1,5}\d{5,12})\b/)?.[1] : null) ??
     null;
-  // "Total Pallets 52".
-  const total = plano.match(/\bTotal\s+(Pallets?|Paletes?|Skids?|Crates?)\s*:?\s*(\d[\d.]*)/i);
+  // "Total Pallets 52" / "Total de Pallets 10".
+  const total = plano.match(/\bTotal\s+(?:de\s+)?(Pallets?|Paletes?|Skids?|Crates?)\s*:?\s*(\d[\d.]*)/i);
   // Booking: rótulo, ou os formatos dos armadores (EBKG/SAOG + 8 dígitos); contêiner (4 letras + 7 dígitos) não.
   const booking =
     rstDados?.booking ??
@@ -249,7 +250,7 @@ export function lerDocumentoExportacao(texto: string): DocumentoExportacaoLido {
     booking: booking && booking !== bl ? booking : booking,
     bl,
     importador: (() => {
-      const v = debaixo(/BUYER\s*\/\s*IMPORTER|IMPORTER|BUYER/);
+      const v = debaixo(/BUYER\s*\/\s*IMPORTER|IMPORTER|BUYER|COMPRADOR\s*\/\s*IMPORTADOR/);
       return v ? titulo(v) : null;
     })(),
     pacotes: total?.[2] ?? null,
