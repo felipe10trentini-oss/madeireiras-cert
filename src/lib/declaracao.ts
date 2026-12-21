@@ -45,7 +45,6 @@ export interface DadosDeclaracao {
   origem: string;
   destino: string;
   // Tratamento
-  comunicado: string;
   localTratamento: string;
   sujeito: Sujeito;
   linhas: LinhaTratamento[];
@@ -206,7 +205,7 @@ export function sujeitoDoMestre(m: CertificadoMestre): Sujeito {
 const vazio: DadosDeclaracao = {
   exportador: "", enderecoExportador: "", importador: "", destinatario: "", fatura: "", nfe: "", booking: "", bl: "", container: "", navio: "",
   marcas: "", produto: "", volumes: "", pesoLiquido: "", pesoBruto: "", origem: "Brasil / Brazil", destino: "",
-  comunicado: "", localTratamento: "", sujeito: "paletes", linhas: [], umidade: "18%", observacao: "",
+  localTratamento: "", sujeito: "paletes", linhas: [], umidade: "18%", observacao: "",
   localEmissao: "", data: "", rt: "", creaRt: "", regMapa: "", textoPt: "", textoEn: "",
 };
 
@@ -217,7 +216,6 @@ export function dadosIniciais(mestres: CertificadoMestre[], empresa: Madeireira 
     ...vazio,
     exportador: empresa?.razaoSocial ?? m?.razao ?? "",
     produto: m?.produto ?? "",
-    comunicado: [...new Set(mestres.map((x) => x.comunicado).filter(Boolean))].join("; "),
     localTratamento: m?.enderecoTrat ?? empresa?.endereco ?? "",
     sujeito: m ? sujeitoDoMestre(m) : "paletes",
     linhas: emOrdemDeData(mestres.map(linhaDoMestre)),
@@ -293,12 +291,7 @@ export function linhasTratamento(d: DadosDeclaracao): ItemTabela[][] {
   const per = periodoTratamento(d.linhas);
   const tt = tipos.map((t) => tipoTexto(t));
   return [
-    [
-      { pt: "Certificado mestre", en: "Master certificate", v: certs },
-      /^Programa[çc][ãa]o MAPA\s+/i.test(d.comunicado.trim())
-        ? { pt: "Programação MAPA", en: "Schedule", v: d.comunicado.trim().replace(/Programa[çc][ãa]o MAPA\s+/gi, "") }
-        : { pt: "Programação / comunicado", en: "Treatment notice", v: d.comunicado.trim() },
-    ],
+    [{ pt: "Certificado mestre", en: "Master certificate", v: certs }],
     [
       { pt: "Tratamento", en: "Treatment", v: tt.length ? `${tt.map((x) => x.pt).join(" e ")} / ${tt.map((x) => x.en).join(" and ")}` : "" },
       { pt: "Período", en: "Time of treatment", v: per.pt ? `${per.pt} / ${per.en}` : "" },

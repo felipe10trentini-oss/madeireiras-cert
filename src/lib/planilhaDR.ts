@@ -46,6 +46,12 @@ export function data(v: string): string {
 
 export const colunaDe = (ref: string) => ref.replace(/\d+/g, "").split("").reduce((a, c) => a * 26 + c.charCodeAt(0) - 64, 0);
 
+/** DR indexada pelo nº do lote (sem zeros à esquerda). */
+export const indexarDR = (linhas: LinhaDR[]): Map<string, LinhaDR> => new Map(linhas.map((l) => [String(parseInt(l.lote, 10)), l]));
+
+/** DR nova por cima da guardada: os lotes da nova valem; os que só estavam na guardada ficam. */
+export const juntarDR = (guardada: LinhaDR[], nova: LinhaDR[]): LinhaDR[] => [...new Map([...indexarDR(guardada), ...indexarDR(nova)]).values()];
+
 /** Lê a aba DADOS (ou a primeira) e devolve os lotes indexados pelo nº do lote. */
 export async function lerPlanilhaDR(bytes: ArrayBuffer | Uint8Array): Promise<Map<string, LinhaDR>> {
   const zip = await JSZip.loadAsync(bytes);

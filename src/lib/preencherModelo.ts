@@ -110,12 +110,11 @@ export const REMOVIVEIS = new Set<Campo>([
   "exportador", "importador", "destinatario", "navio", "fatura", "nfe", "booking", "bl", "container", "marcas",
   "volumes", "produto", "pesoLiquido", "pesoBruto", "origem", "destino", "programacao", "observacao",
 ]);
-const CHAVE_DADOS: Partial<Record<Campo, keyof DadosDeclaracao>> = { programacao: "comunicado" };
 
 /** Campos do modelo (os rótulos que o Word da empresa tem). */
 export async function camposDoWord(modelo: ArrayBuffer | Uint8Array): Promise<Set<Campo>> {
   const plano = (await textoDoModelo(modelo)).replace(/\s+/g, " ");
-  return new Set(ROTULOS.filter(([c, re]) => c !== "fixo" && new RegExp(re.source, "i").test(plano)).map(([c]) => c));
+  return new Set(ROTULOS.filter(([c, re]) => c !== "fixo" && c !== "programacao" && new RegExp(re.source, "i").test(plano)).map(([c]) => c));
 }
 
 /** O que o documento base não trouxe, dos campos que o modelo tem: "Nihil" (menos a observação). */
@@ -124,7 +123,7 @@ export function completarComNihil(d: DadosDeclaracao, campos: Set<Campo> | null 
   const out = { ...d } as DadosDeclaracao & Record<string, unknown>;
   for (const c of campos) {
     if (!REMOVIVEIS.has(c) || c === "observacao" || c === "volumes") continue;
-    const k = (CHAVE_DADOS[c] ?? c) as keyof DadosDeclaracao;
+    const k = c as keyof DadosDeclaracao;
     const v = out[k];
     if (typeof v === "string" && !v.trim()) (out as Record<string, unknown>)[k] = "Nihil";
   }
@@ -423,9 +422,6 @@ export function valoresDoModelo(d: DadosDeclaracao): ValoresModelo {
       pesoBruto: d.pesoBruto,
       origem: d.origem,
       destino: d.destino,
-      programacao: d.comunicado
-        .replace(/Programa[çc][ãa]o MAPA\s*/gi, "")
-        .trim(),
       dataTratamento: per.pt
         ? `${per.pt.replace(/ de (\d{4})/g, " $1")} / ${per.en}`
         : "",
@@ -725,8 +721,9 @@ export async function preencherModelo(
         if (r.campo === "master" && v.linhas.some((l) => l.ciclo || l.certificado))
           novo = mestreComoModelo(antigo, v.linhas, op.textoDaRemessa);
         // Modelo padrão: campo da remessa apagado na edição sai da declaração, com o rótulo.
-        // Observação em branco sai em todas (a LG também).
-        if ((r.campo === "observacao" || (op.removerVazios && REMOVIVEIS.has(r.campo))) && !(novo ?? "").trim()) {
+        // Observação em branco sai em todas (a LG também). O nº da programação/comunicado nunca vai: a
+        // linha do Word sai sempre.
+        if ((r.campo === "programacao" || r.campo === "observacao" || (op.removerVazios && REMOVIVEIS.has(r.campo))) && !(novo ?? "").trim()) {
           xml = trocarTrecho(xml, r.ini, fimValor, "");
           removeu = true;
           if (k === achados.length - 1 && MULTILINHA.has(r.campo)) continuar = { campo: r.campo, resto: [], ultimo: i, remover: true };
@@ -893,7 +890,7 @@ const NOMES_CAMPO: Partial<Record<Campo, string>> = {
 export async function analisarModelo(modelo: ArrayBuffer | Uint8Array): Promise<{ campos: string[]; tabela: boolean; texto: string }> {
   const texto = await textoDoModelo(modelo);
   const plano = texto.replace(/\s+/g, " ");
-  const campos = ROTULOS.filter(([c, re]) => c !== "fixo" && new RegExp(re.source, "i").test(plano)).map(([c]) => NOMES_CAMPO[c] ?? c);
+  const campos = ROTULOS.filter(([c, re]) => c !== "fixo" && c !== "programacao" && new RegExp(re.source, "i").test(plano)).map(([c]) => NOMES_CAMPO[c] ?? c);
   const tabela = /In[íi]cio|Start/i.test(plano) && /T[ée]rmino|End of/i.test(plano);
   return { campos: [...new Set(campos)], tabela, texto };
 }

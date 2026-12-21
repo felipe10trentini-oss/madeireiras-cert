@@ -23,7 +23,7 @@ import type { CertificadoMestre } from "@/lib/certificadoMestre";
 import { CNPJ_MADEPAR, declaracaoDoConsolidado, lerConsolidado } from "@/lib/declaracaoConsolidado";
 import { aplicarPadrao, aprenderDoTexto, type PadraoDeclaracao } from "@/lib/modeloDeclaracao";
 import type { CartaCorrecao, NotaFiscal } from "@/lib/notaFiscal";
-import { lerPlanilhaDR, type LinhaDR } from "@/lib/planilhaDR";
+import { indexarDR, juntarDR, lerPlanilhaDR, type LinhaDR } from "@/lib/planilhaDR";
 import { lerRelatorioTermico, linhasDoCiclo, type LinhaRelatorio } from "@/lib/relatorioMapa";
 import { camposDoWord, completarComNihil, preencherModelo, textoDoModelo } from "@/lib/preencherModelo";
 import { rtCompleto } from "@/lib/responsaveis";
@@ -114,10 +114,6 @@ function Editor({ d, onChange }: { d: DadosDeclaracao; onChange: (d: DadosDeclar
       <div className="card" style={{ marginBottom: 14 }}>
         <div className="kpi-label">Tratamento</div>
         <div className="form-grid tres">
-          <div className="field">
-            <label htmlFor="d-com">Programação / comunicado</label>
-            <input id="d-com" value={d.comunicado} onChange={(e) => set("comunicado", e.target.value)} />
-          </div>
           <div className="field">
             <label htmlFor="d-local-trat">Local do tratamento</label>
             <input id="d-local-trat" value={d.localTratamento} onChange={(e) => set("localTratamento", e.target.value)} />
@@ -226,12 +222,18 @@ function deBase64(b64: string): Uint8Array {
   return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
 }
 
+/** "DR 2026.xlsx · 812 lotes · guardada em 21/12/2026". */
+const rotuloDR = (nome: string, lotes: number, guardada?: string) =>
+  `${nome} · ${lotes} lotes${guardada ? ` · guardada em ${new Date(guardada).toLocaleDateString("pt-BR")}` : ""}`;
+
 export function Declaracoes({ senha, sair }: { senha: string; sair: () => void }) {
   const [empresas, setEmpresas] = useState<MadeireiraSalva[] | null>(null);
   const [cnpj, setCnpj] = useState("");
   const [nfs, setNfs] = useState<File[]>([]);
   const [drArquivo, setDrArquivo] = useState<string | null>(null);
   const [dr, setDr] = useState<Map<string, LinhaDR> | null>(null);
+  // Leitura da DR guardada (LG): a nota solta antes de ela chegar espera por aqui.
+  const drGuardada = useRef<Promise<Map<string, LinhaDR> | null> | null>(null);
   const [modelo, setModelo] = useState<ModeloSalvo | null>(null);
   const [padrao, setPadrao] = useState<PadraoDeclaracao | undefined>(undefined);
   const [itens, setItens] = useState<Item[]>([]);
@@ -333,6 +335,27 @@ export function Declaracoes({ senha, sair }: { senha: string; sair: () => void }
       .catch(() => undefined);
     return () => {
       vivo = false;
+    };
+  }, [cnpj, senha]);
+
+  // LG: a última DR guardada já vem carregada (a que for solta agora vale por cima).
+  useEffect(() => {
+    if (soDigitos(cnpj) !== CNPJ_LG) return;
+    let vivo = true;
+    const carga = fetch(`/api/declaracoes/dr?cnpj=${soDigitos(cnpj)}`, { headers: cabecalhoSenha(senha), cache: "no-store" })
+      .then(async (r) => {
+        const j = r.ok ? await r.json() : null;
+        if (!vivo || !j?.salvo || !Array.isArray(j.linhas)) return null;
+        const m = indexarDR(j.linhas as LinhaDR[]);
+        setDr((d) => d ?? m);
+        setDrArquivo((n) => n ?? rotuloDR(j.nome, m.size, j.atualizado));
+        return m;
+      })
+      .catch(() => null);
+    drGuardada.current = carga;
+    return () => {
+      vivo = false;
+      if (drGuardada.current === carga) drGuardada.current = null;
     };
   }, [cnpj, senha]);
 
@@ -604,7 +627,6 @@ export function Declaracoes({ senha, sair }: { senha: string; sair: () => void }
         volumes: valores.volumes ?? d.volumes,
         pesoLiquido: valores.pesoLiquido ?? d.pesoLiquido,
         pesoBruto: valores.pesoBruto ?? d.pesoBruto,
-        comunicado: valores.programacao ?? d.comunicado,
         observacao: valores.observacao ?? d.observacao,
         linhas: mestres.length ? mestres.map(linhaDoMestre) : d.linhas,
       };
@@ -628,13 +650,24 @@ export function Declaracoes({ senha, sair }: { senha: string; sair: () => void }
 
   async function escolherDR(f: File): Promise<Map<string, LinhaDR> | null> {
     try {
-      const m = await lerPlanilhaDR(await f.arrayBuffer());
-      if (!m.size) {
+      const nova = await lerPlanilhaDR(await f.arrayBuffer());
+      if (!nova.size) {
         setToast("Não achei lotes na aba DADOS da planilha.");
         return null;
       }
+      const antes = dr ?? (await drGuardada.current);
+      const m = indexarDR(juntarDR([...(antes?.values() ?? [])], [...nova.values()]));
       setDr(m);
-      setDrArquivo(`${f.name} · ${m.size} lotes`);
+      setDrArquivo(rotuloDR(f.name, m.size));
+      // Guarda para as próximas vezes.
+      const naoGuardou = () => setToast("A DR foi lida, mas não consegui guardá-la para a próxima vez.");
+      void fetch("/api/declaracoes/dr", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json", ...cabecalhoSenha(senha) },
+        body: JSON.stringify({ cnpj: soDigitos(cnpj), nome: f.name, linhas: [...nova.values()] }),
+      })
+        .then((r) => (r.ok ? setToast(`DR guardada: ${nova.size} lotes. Da próxima vez ela já vem carregada.`) : naoGuardou()))
+        .catch(naoGuardou);
       // Declarações já montadas: refaz o tratamento com a DR nova.
       setItens((xs) => xs.map((x) => (x.original ? montarItem(x.arquivoNf.replace(/ \+ carta de correção$/, ""), x.original, m, cartas.get(x.original.numero ?? ""), x.dados?.data ?? hojeBR()) : x)));
       return m;
@@ -651,6 +684,7 @@ export function Declaracoes({ senha, sair }: { senha: string; sair: () => void }
     const notas = files.filter((f) => /\.(pdf|png|jpe?g|webp)$/i.test(f.name) || f.type.startsWith("image/"));
     let drUsar = dr;
     if (planilha) drUsar = (await escolherDR(planilha)) ?? dr;
+    drUsar ??= await drGuardada.current;
     if (word) {
       setModeloSolto(word);
       setEditandoModelo(true);
@@ -893,7 +927,7 @@ export function Declaracoes({ senha, sair }: { senha: string; sair: () => void }
             dica={
               <>
                 Solte aqui as <b>notas fiscais (PDF)</b> e a <b>planilha DR (xlsx)</b>, juntas ou separadas, ou clique para escolher. O site já
-                monta as declarações.
+                monta as declarações. A DR fica guardada: só solte de novo quando ela tiver lotes novos.
               </>
             }
             accept=".pdf,.xlsx,.docx,.png,.jpg,.jpeg,.webp,image/*"

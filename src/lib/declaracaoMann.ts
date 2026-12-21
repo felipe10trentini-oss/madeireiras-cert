@@ -462,7 +462,6 @@ export function montarDeclaracaoPadrao(
     origem: empresa && soDigitos(empresa.cnpj) === CNPJ_PINUSTAN ? "Brasil / Brazil" : "",
     // Nota sem o lote: o da venda dela no relatório de fabricação (V&R, aba Venda: "40-26" -> "40/26").
     loteRemessa: nf?.loteRemessa || loteDaVenda(rel, op.nfe?.trim() || nf?.numero || bl?.nfe) || "",
-    comunicado: "",
     localTratamento: snMinusculo([...new Set(locais)].join("; ")).replace(/\s*-\s*[A-Z]{2}\s*$/, ""),
     // Exata, pedido em texto sem nota ("43 BUNDLES"): o tipo da quantidade escrita.
     sujeito: /skid|suporte/i.test(bl?.tipo ?? "") ? "suportes" : /palet|pallet/i.test(bl?.tipo ?? "") ? "paletes" : exata && !nf && /fardo|bundle/i.test(bl?.volumesTexto ?? "") ? "fardos" : exata && !nf && /suporte|skid/i.test(bl?.volumesTexto ?? "") ? "suportes" : exata && !nf && /palet|pallet/i.test(bl?.volumesTexto ?? "") ? "paletes" : nf?.itens.every((i) => /palet|pallet/i.test(i.descricao)) ? "paletes" : nf?.itens.every((i) => /suporte|skid/i.test(i.descricao)) ? "suportes" : "material",

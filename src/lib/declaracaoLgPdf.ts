@@ -332,7 +332,6 @@ export async function gerarPdfLg(d: DadosDeclaracao, a: AtivosModelo, fontes?: F
   campo("EXPORTADOR/SHIPPER", exportador);
   campo("DESTINATÁRIO/CONSIGNEE", d.destinatario || "NIHIL");
   campo("CICLO DE TRATAMENTO/ TREATMENT CYCLE", [...new Set(d.linhas.map((l) => l.ciclo).filter(Boolean))].join(" / "));
-  campo("PROGRAMAÇÃO MAPA", d.comunicado.replace(/Programa[çc][ãa]o MAPA\s*/gi, ""));
   campo("QUANTIDADE/QUANTITY", d.volumes, 16);
   campo("NATUREZA DO PRODUTO/KIND OF PRODUCT", (d.produto || "").split(" / ")[0]);
   // Procedência e destino na mesma linha.
@@ -596,7 +595,6 @@ export async function gerarPdfPadrao(d: DadosDeclaracao, a: AtivosModelo, fontes
     linhaCampo("EXPORTADOR", "Shipper", [d.exportador, d.enderecoExportador].filter(Boolean).join("\n"));
     linhaCampo("DESTINATÁRIO", "Consignee", d.destinatario || "NIHIL");
     linhaCampo("CICLO DE TRATAMENTO", "Treatment cycle", ciclos);
-    linhaCampo("PROGRAMAÇÃO MAPA", "MAPA schedule", d.comunicado.replace(/Programa[çc][ãa]o MAPA\s*/gi, ""));
     linhaCampo("QUANTIDADE", "Quantity", d.volumes);
     linhaCampo("NATUREZA DO PRODUTO", "Kind of product", ptDe(d.produto || ""));
     linhaCampo("PROCEDÊNCIA", "Origin", ptDe(d.origem || "BRASIL"), { pt: "DESTINO", en: "Destination", valor: d.destino || "NIHIL" });
@@ -622,7 +620,6 @@ export async function gerarPdfPadrao(d: DadosDeclaracao, a: AtivosModelo, fontes
     dois(["PESO LÍQUIDO", "Net weight", d.pesoLiquido], ["PESO BRUTO", "Gross weight", d.pesoBruto]);
     dois(["PROCEDÊNCIA", "Origin", ptDe(d.origem || "")], ["DESTINO", "Destination", d.destino]);
     if (o.tabela || o.soTexto) um("CERTIFICADO MESTRE", "Master HT certificate", [...new Set(d.linhas.map((l) => l.certificado).filter(Boolean))].join("; "));
-    um("PROGRAMAÇÃO / COMUNICADO", "Treatment notice", d.comunicado.replace(/Programa[çc][ãa]o MAPA\s*/gi, ""));
   }
   y += 8;
 

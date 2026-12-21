@@ -86,11 +86,9 @@ export function montarDeclaracaoLg(nf: NotaFiscal, dr: Map<string, LinhaDR> | nu
   if (!porLote.size) avisos.push("Não achei o lote na observação da nota (ex.: “600 UN LOTE/UR 715”): preencha a linha do tratamento.");
 
   const linhas: LinhaTratamento[] = [];
-  const meses = new Set<string>();
   for (const [lote, qtd] of porLote) {
     const t = dr?.get(lote);
-    if (!t) avisos.push(dr ? `Lote ${lote} não está na DR: confira a planilha ou preencha à mão.` : `Envie a DR para preencher o tratamento do lote ${lote}.`);
-    if (t?.dataInicio) meses.add(t.dataInicio.slice(3));
+    if (!t) avisos.push(dr ? `Lote ${lote} não está na DR: solte a DR atualizada ou preencha à mão.` : `Envie a DR para preencher o tratamento do lote ${lote}.`);
     if (t && !t.horaInicio) avisos.push(`Lote ${lote}: a DR está sem o horário de início.`);
     linhas.push({
       certificado: t?.certificado ?? "",
@@ -133,7 +131,6 @@ export function montarDeclaracaoLg(nf: NotaFiscal, dr: Map<string, LinhaDR> | nu
       produto: "Madeira de eucalipto / Eucalyptus wood",
       origem: "Brasil / Brazil",
       destino: "Nihil",
-      comunicado: [...meses].sort((a, b) => a.slice(3).localeCompare(b.slice(3)) || a.localeCompare(b)).map((m) => `Programação MAPA ${m}`).join("; "),
       localTratamento: "Linha Barra Seca s/n – CEP 89.728-000 – Concórdia - SC",
       sujeito: itens.every((i) => /^(PALLET|PALETE)/i.test(i.descricao)) ? "paletes" : "material",
       linhas: emOrdemDeData(linhas),
