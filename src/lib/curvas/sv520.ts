@@ -1,3 +1,4 @@
+import { minutosEntre } from "../util";
 import { curvaVazia, type Curva } from "./tipos";
 
 /** Temperatura que vai no certificado para curvas SV520 (a curva não traz o setpoint). */
@@ -30,8 +31,12 @@ export function parseSV520(texto: string): Curva {
   c.cicloInicio = dataHora("In[íi]cio");
   c.cicloFim = dataHora("Fim") ?? dataHora("[ÚU]ltimo");
 
-  const mDur = texto.match(/Dura[çc][ãa]o:\s*(\d+)\s*horas?\s*e\s*(\d+)\s*minutos?/i);
-  if (mDur) c.cicloDuracaoMin = parseInt(mDur[1], 10) * 60 + parseInt(mDur[2], 10);
+  // Hora cheia vem sem os minutos ("Duração: 93 horas"). Sem duração legível, a diferença entre início e fim.
+  const duracao = texto.match(/Dura[çc][ãa]o:\s*([^\n]*)/i)?.[1] ?? "";
+  const horas = duracao.match(/(\d+)\s*horas?/i)?.[1];
+  const minutos = duracao.match(/(\d+)\s*minutos?/i)?.[1];
+  if (horas || minutos) c.cicloDuracaoMin = parseInt(horas ?? "0", 10) * 60 + parseInt(minutos ?? "0", 10);
+  else if (c.cicloInicio && c.cicloFim) c.cicloDuracaoMin = minutosEntre(c.cicloInicio, c.cicloFim);
 
   c.temperatura = TEMPERATURA_SV520;
   c.statusTipo = "KD";
