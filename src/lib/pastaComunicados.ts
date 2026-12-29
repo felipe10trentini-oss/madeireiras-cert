@@ -92,10 +92,20 @@ export function maiorNumero(a: string | null | undefined, b: string | null | und
   return kb[0] > ka[0] || (kb[0] === ka[0] && kb[1] > ka[1]) ? b! : a!;
 }
 
+/** O maior nº de um ano entre vários ("2104/2026", "002/2027" -> em 2026, "2104/2026"); sem sufixo. */
+export function ultimoDoAno(ano: number, numeros: (string | null | undefined)[]): string | null {
+  return numeros
+    .filter((n) => chaveNumero(n)?.[0] === ano)
+    .map((n) => n!.trim().replace(/\s*-\s*[A-Z]{1,4}\d*$/i, ""))
+    .reduce<string | null>((m, n) => maiorNumero(m, n), null);
+}
+
 export interface UltimoDaPasta {
   pasta: string;
   numero: string | null;
   arquivo: string | null;
+  /** Maior nº visto de cada ano (em dezembro saem comunicados deste ano e do próximo). */
+  porAno: Record<number, string>;
   /** Onde salvar o próximo PDF: a subpasta do último comunicado (ex.: "Comunicados") ou a da empresa. */
   destino: Pasta;
   /** Caminho do destino a partir da pasta da empresa, para mostrar ("Madeval/Comunicados"). */
@@ -126,6 +136,10 @@ export async function ultimoDaPasta(raiz: Pasta, empresa: Madeireira): Promise<U
   const nomes: string[] = [];
   let excel: Arquivo | null = null;
   const anoAtual = new Date().getFullYear();
+  const porAno: Record<number, string> = {};
+  // Onde está o PDF de nº mais alto entre o ano passado e o próximo: em janeiro, antes do primeiro
+  // comunicado do ano, o novo vai para a mesma pasta do último de dezembro.
+  let maisNovo: string | null = null;
   const olhar = async (dir: Pasta, nivel: number, caminho: string) => {
     for await (const e of dir.values()) {
       if (e.kind === "directory") {
@@ -149,21 +163,25 @@ export async function ultimoDaPasta(raiz: Pasta, empresa: Madeireira): Promise<U
           numero = null;
         }
       }
-      // Só o ano corrente (pasta com PDFs antigos de outros anos não atrapalha).
-      if (!numero || chaveNumero(numero)?.[0] !== anoAtual) continue;
-      if (maiorNumero(melhor, numero) === numero && numero !== melhor) {
+      const ano = chaveNumero(numero)?.[0];
+      if (!numero || !ano || ano < anoAtual - 1 || ano > anoAtual + 1) continue;
+      porAno[ano] = maiorNumero(porAno[ano], numero)!;
+      // O PDF do próximo vai para onde estão os PDFs (o Excel modelo pode estar noutro lugar).
+      const pastaDeOutroAno = ano < anoAtual && /\b20\d{2}\b/.test(caminho);
+      if (/\.pdf$/i.test(e.name) && !pastaDeOutroAno && maiorNumero(maisNovo, numero) === numero && numero !== maisNovo) {
+        maisNovo = numero;
+        destino = dir;
+        caminhoDestino = caminho;
+      }
+      // O último do ano corrente (PDFs antigos de outros anos não atrapalham).
+      if (ano === anoAtual && maiorNumero(melhor, numero) === numero && numero !== melhor) {
         melhor = numero;
         arquivo = e.name;
-        // O PDF do próximo vai para onde estão os PDFs (o Excel modelo pode estar noutro lugar).
-        if (/.pdf$/i.test(e.name)) {
-          destino = dir;
-          caminhoDestino = caminho;
-        }
       }
     }
   };
   await olhar(pasta, 1, pasta.name);
-  return { pasta: pasta.name, numero: melhor, arquivo, destino, caminhoDestino, nomes, excel };
+  return { pasta: pasta.name, numero: melhor, arquivo, porAno, destino, caminhoDestino, nomes, excel };
 }
 
 /**

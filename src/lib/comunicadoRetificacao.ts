@@ -4,6 +4,7 @@
 // vale a tabela da aba AVISO do Excel dela: AC cancelamento, AH horário, AM material, AMH material e horário,
 // AQ quantidade, AU unidade volante, AUM, AUH, AUHM; a segunda alteração igual leva o número ("-AH1").
 // Roda no navegador.
+import { textoDo2027 } from "./comunicado2027Texto";
 import { ROTULOS_COMUNICADO, type CampoComunicado } from "./comunicadoModelo";
 
 export type TipoRetificacao = "alteracao" | "cancelamento";
@@ -36,7 +37,7 @@ const CONTINUA = new Set<CampoComunicado>(["tomador", "local", "quantidade", "pr
 export function lerComunicadoDoTexto(texto: string): Partial<Record<CampoComunicado, string>> {
   const out: Partial<Record<CampoComunicado, string>> = {};
   let atual: CampoComunicado | null = null;
-  for (const bruta of texto.replace(/\r/g, "").split("\n")) {
+  for (const bruta of (textoDo2027(texto) ?? texto).replace(/\r/g, "").split("\n")) {
     const l = bruta.replace(/\t/g, " ").replace(/\s+/g, " ").trim();
     if (!l) continue;
     const achado = ROTULOS_COMUNICADO.find(([, re]) => re.test(l) && l.includes(":"));

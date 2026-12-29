@@ -6,6 +6,9 @@
 // última linha, e salva na pasta da empresa.
 import { useState } from "react";
 import { comObservacao, lerModeloComunicado, preencherComunicado, ROTULOS_COMUNICADO, type CampoComunicado, type ModeloComunicado } from "@/lib/comunicadoModelo";
+import { situacaoDe } from "@/lib/comunicado2027Pdf";
+import { ehModeloNovo } from "@/lib/comunicado2027Texto";
+import { lerEmitido, pdfDoComunicado, registrarPerguntando } from "@/lib/comunicadosEmitidos";
 import {
   CAMPOS_RETIFICAVEIS,
   CAMPOS_RETIFICAVEIS_MANN,
@@ -23,6 +26,7 @@ import { excelParaPdf } from "@/lib/excelPdf";
 import type { MadeireiraSalva } from "@/lib/madeireirasDb";
 import { salvarNaPasta, type UltimoDaPasta } from "@/lib/pastaComunicados";
 import { cabecalhoSenha } from "@/lib/senhaEquipe";
+import { soDigitos } from "@/lib/util";
 import { SoltarArquivos } from "./SoltarArquivos";
 
 type Valores = Partial<Record<CampoComunicado, string>>;
@@ -39,10 +43,18 @@ interface Props {
   mann: boolean;
   /** Pasta da empresa ligada (onde salvar), ou null para baixar. */
   pasta: UltimoDaPasta | null;
+  /** Números já emitidos no modelo novo (2027 em diante), do maior para o menor. */
+  emitidos: string[];
+  /** Nome do PDF no padrão da empresa (com a cidade, na CJ). */
+  nomeDoPdf: (numero: string, cidade?: string) => string;
+  /** Retificação do modelo novo registrada. */
+  onRegistrado: (numero: string) => void;
   onToast: (msg: string) => void;
 }
 
 const ROTULO = Object.fromEntries(ROTULOS_COMUNICADO.map(([c, , r]) => [c, r])) as Record<CampoComunicado, string>;
+
+const NOME_CURTO: Partial<Record<CampoComunicado, string>> = { unidade: "unidade volante", produto: "produto", quantidade: "quantidade", horario: "horário" };
 
 function baixar(bytes: Uint8Array, nome: string) {
   const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: "application/pdf" }));
@@ -53,7 +65,7 @@ function baixar(bytes: Uint8Array, nome: string) {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-export function RetificarComunicado({ senha, sair, empresa, modelo, bytesModelo, nomeModelo, mann, pasta, onToast }: Props) {
+export function RetificarComunicado({ senha, sair, empresa, modelo, bytesModelo, nomeModelo, mann, pasta, emitidos, nomeDoPdf, onRegistrado, onToast }: Props) {
   const [aberto, setAberto] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const [arquivo, setArquivo] = useState<string | null>(null);
@@ -69,7 +81,10 @@ export function RetificarComunicado({ senha, sair, empresa, modelo, bytesModelo,
   const campos = editaveis.filter((c) => modelo.campos[c]);
   const mudou = tipo === "alteracao" && orig ? campos.filter((c) => (novos[c] ?? orig[c] ?? "").trim() !== (orig[c] ?? "").trim()) : [];
   const { base, sufixo: sufixoAtual } = partirNumero(orig?.numero ?? "");
-  const existentes = [...(sufixoAtual ? [sufixoAtual] : []), ...(pasta ? sufixosNosNomes(pasta.nomes, base) : [])];
+  // O ano do nº decide: 2027 em diante sai no modelo do site e fica no registro; antes, no Excel da empresa.
+  const novo = ehModeloNovo(base);
+  const doRegistro = emitidos.map(partirNumero).filter((e) => e.sufixo && +e.base.split("/")[0] === +base.split("/")[0] && e.base.split("/")[1] === base.split("/")[1]);
+  const existentes = [...(sufixoAtual ? [sufixoAtual] : []), ...(pasta ? sufixosNosNomes(pasta.nomes, base) : []), ...doRegistro.map((e) => e.sufixo)];
   const sufixo = orig ? sufixoRetificacao(tipo, existentes, { mann, mudou }) : "";
   const numero = numeroManual ?? (orig ? `${base}-${sufixo}` : "");
   const motivo = obs ?? motivoPadrao(tipo, mudou, mann);
@@ -115,6 +130,21 @@ export function RetificarComunicado({ senha, sair, empresa, modelo, bytesModelo,
     }
   }
 
+  /** Comunicado do modelo novo: os dados vêm do registro do site, sem precisar do PDF. */
+  async function abrirEmitido(n: string) {
+    setOcupado(true);
+    try {
+      const c = await lerEmitido(senha, soDigitos(empresa.cnpj), n);
+      limpar();
+      setArquivo("registro do site");
+      setOrig({ ...c.valores, numero: c.numero });
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : "Não consegui abrir o comunicado.");
+    } finally {
+      setOcupado(false);
+    }
+  }
+
   async function salvar() {
     if (!orig) return;
     if (tipo === "alteracao" && !mudou.length) return onToast("Nada mudou: altere o produto, a quantidade ou o horário (ou escolha cancelamento).");
@@ -128,11 +158,21 @@ export function RetificarComunicado({ senha, sair, empresa, modelo, bytesModelo,
       if (tipo === "alteracao") for (const c of campos) if (novos[c] != null) valores[c] = novos[c];
       valores.numero = numero.trim();
       delete valores.observacao;
-      let xlsx = await preencherComunicado(bytesModelo, modelo, valores);
-      xlsx = await comObservacao(xlsx, modelo, motivo.trim());
-      const celulas = Object.values(modelo.campos).map((c) => c!.celula);
-      const pdf = await excelParaPdf(xlsx, await baixarFontes(), { aba: modelo.aba, ajustar: celulas });
-      const nome = nomeComunicado(nomeModelo, valores.numero, empresa.apelido).replace(/\.xlsx$/i, ".pdf");
+      let pdf: Uint8Array;
+      if (novo) {
+        const umaLinha = (s: string | undefined) => (s ?? "").trim().replace(/\s*\n\s*/g, " / ") || "-";
+        const referencia = { numero: orig.numero!.trim(), mudancas: mudou.map((c) => `${NOME_CURTO[c] ?? ROTULO[c]} de ${umaLinha(orig[c])} para ${umaLinha(novos[c])}`) };
+        const registro = { numero: valores.numero, situacao: situacaoDe(valores.numero), valores: { ...valores, observacao: motivo.trim() }, referencia, emitidoEm: new Date().toISOString() };
+        pdf = await pdfDoComunicado(empresa, modelo, bytesModelo, registro);
+        if (!(await registrarPerguntando(senha, soDigitos(empresa.cnpj), [registro]))) return;
+        onRegistrado(valores.numero);
+      } else {
+        let xlsx = await preencherComunicado(bytesModelo, modelo, valores);
+        xlsx = await comObservacao(xlsx, modelo, motivo.trim());
+        const celulas = Object.values(modelo.campos).map((c) => c!.celula);
+        pdf = await excelParaPdf(xlsx, await baixarFontes(), { aba: modelo.aba, ajustar: celulas });
+      }
+      const nome = novo ? nomeDoPdf(valores.numero, valores.cidade) : nomeComunicado(nomeModelo, valores.numero, empresa.apelido).replace(/\.xlsx$/i, ".pdf");
       let onde = "";
       if (pasta) {
         try {
@@ -200,6 +240,20 @@ export function RetificarComunicado({ senha, sair, empresa, modelo, bytesModelo,
           </button>
         </div>
       ) : !orig ? (
+        <>
+        {emitidos.length > 0 && (
+          <div className="field" style={{ marginBottom: 10 }}>
+            <label htmlFor="ret-emitido">Emitido no modelo novo (2027 em diante): escolha o número</label>
+            <select id="ret-emitido" value="" disabled={ocupado} onChange={(e) => e.target.value && void abrirEmitido(e.target.value)}>
+              <option value="">— escolha —</option>
+              {emitidos.map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <SoltarArquivos
           titulo={ocupado ? "Lendo o comunicado…" : "Arraste o comunicado que será retificado"}
           dica={
@@ -212,6 +266,7 @@ export function RetificarComunicado({ senha, sair, empresa, modelo, bytesModelo,
           ocupado={ocupado}
           onArquivos={(fs) => void ler(fs)}
         />
+        </>
       ) : (
         <>
           <p className="hint" style={{ marginTop: 0 }}>
@@ -275,7 +330,7 @@ export function RetificarComunicado({ senha, sair, empresa, modelo, bytesModelo,
               Fazer outra
             </button>
             <span className="hint">
-              {pasta ? `Salva em “${pasta.caminhoDestino}” como ${nomeComunicado(nomeModelo, numero || "0/0", empresa.apelido).replace(/\.xlsx$/i, ".pdf")}.` : "Sem a pasta ligada, o PDF é baixado."} O
+              {pasta ? `Salva em “${pasta.caminhoDestino}” como ${novo ? nomeDoPdf(numero || "0/0", orig.cidade) : nomeComunicado(nomeModelo, numero || "0/0", empresa.apelido).replace(/\.xlsx$/i, ".pdf")}.` : "Sem a pasta ligada, o PDF é baixado."} O
               número do próximo comunicado não muda.
             </span>
           </div>

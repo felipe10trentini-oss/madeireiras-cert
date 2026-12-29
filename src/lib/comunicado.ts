@@ -1,3 +1,5 @@
+import { textoDo2027 } from "./comunicado2027Texto";
+
 export interface Comunicado {
   numero: string | null; // "099/2026"
   tomadorNome: string | null;
@@ -18,11 +20,12 @@ export interface Comunicado {
 
 // Os comunicados das madeireiras variam maiúsculas/minúsculas e espaços
 // ("Comunicado De Tratamento N°:", "Razão Social / CNPJ (Tomador De Serviço):").
-const ROTULOS: { campo: keyof Comunicado | "razaoCnpj" | "marcas" | "observacao"; re: RegExp }[] = [
+const ROTULOS: { campo: keyof Comunicado | "razaoCnpj" | "aviso" | "marcas" | "observacao"; re: RegExp }[] = [
   // "Comunicado de tratamento n°:" ou "N° do comunicado de tratamento:" (DM)
   { campo: "numero", re: /^(?:comunicado de tratamento n\s*[°º]?|n\s*[°º]?\s*do comunicado de tratamento)\s*:/i },
   // "Tomador se serviço" (erro de digitação no modelo da Pallet do Brasil) também vale.
   { campo: "razaoCnpj", re: /^raz[ãa]o social\s*\/\s*cnpj\s*\(tomador (?:de|se) servi[çc]o\)\s*:/i },
+  { campo: "aviso", re: /^n[úu]mero do aviso\s*:/i },
   { campo: "endereco", re: /^endere[çc]o (?:do local )?de realiza[çc][ãa]o do tratamento\s*:/i },
   // Rótulos que existem no comunicado mas não vão para o certificado: sem eles, o valor do campo
   // anterior engole a linha ("Rua X, 4226 - Cambé - PR Unidade volante: Unidade 3").
@@ -119,7 +122,9 @@ function lerAvisoEmTabela(texto: string): Comunicado | null {
   };
 }
 
-export function lerComunicado(texto: string): Comunicado {
+export function lerComunicado(textoPdf: string): Comunicado {
+  // Modelo único de 2027 (quadros): volta para os rótulos por extenso.
+  const texto = textoDo2027(textoPdf) ?? textoPdf;
   // Aviso em tabela (CJ Tedeski): formato próprio, sem os rótulos "Comunicado de tratamento nº:".
   if (!/comunicado de tratamento n\s*[°º]?\s*:/i.test(texto)) {
     const aviso = lerAvisoEmTabela(texto);

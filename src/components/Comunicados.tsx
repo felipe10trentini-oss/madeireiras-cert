@@ -13,7 +13,10 @@ import {
   type CampoComunicado,
   type ModeloComunicado,
 } from "@/lib/comunicadoModelo";
-import { nomeComunicado } from "@/lib/comunicadoRetificacao";
+import { situacaoDe } from "@/lib/comunicado2027Pdf";
+import { ANO_MODELO_NOVO, anoDoNumero, ehModeloNovo } from "@/lib/comunicado2027Texto";
+import { nomeComunicado, partirNumero } from "@/lib/comunicadoRetificacao";
+import { listarEmitidos, pdfDoComunicado, registrarPerguntando, type ComunicadoEmitido } from "@/lib/comunicadosEmitidos";
 import { interpretarPedido, type ClienteDoPedido } from "@/lib/comunicadoTexto";
 import { pendentesDaPlanilhaCj, type LinhaControleCj } from "@/lib/planilhaCj";
 import { registrarClientes, temAbaClientes, type LinhaCliente } from "@/lib/clientesComunicado";
@@ -22,7 +25,7 @@ import { excelParaPdf } from "@/lib/excelPdf";
 import { soDeclaracoes } from "@/lib/madeireiras";
 import type { MadeireiraSalva } from "@/lib/madeireirasDb";
 import type { Tomador } from "@/lib/relatorio";
-import { atualizarExcelDaPasta, escolherPasta, maiorNumero, pastaLembrada, pastaSuportada, permissao, salvarNaPasta, ultimoDaPasta, type Pasta, type UltimoDaPasta } from "@/lib/pastaComunicados";
+import { atualizarExcelDaPasta, escolherPasta, maiorNumero, pastaLembrada, pastaSuportada, permissao, salvarNaPasta, ultimoDaPasta, ultimoDoAno, type Pasta, type UltimoDaPasta } from "@/lib/pastaComunicados";
 import { cabecalhoSenha } from "@/lib/senhaEquipe";
 import { textoDaPlanilha, textoDoWord } from "@/lib/textoDeArquivo";
 import { soDigitos } from "@/lib/util";
@@ -82,6 +85,23 @@ const paraBase64 = (b: Uint8Array) => {
   return btoa(s);
 };
 
+/**
+ * Anos que dá para numerar agora: o corrente, o próximo em dezembro (pedidos de janeiro) e o anterior em
+ * janeiro. O ano do nº escolhe o modelo: até 2026, o Excel da empresa; de 2027 em diante, o modelo do site.
+ */
+function anosDeEmissao(hoje = new Date()): number[] {
+  const a = hoje.getFullYear();
+  return [...(hoje.getMonth() === 0 ? [a - 1] : []), a, ...(hoje.getMonth() === 11 ? [a + 1] : [])];
+}
+
+/** Próximo nº do ano: cada ano tem a sua sequência (emitir o 001/2027 não mexe nos de 2026). */
+function proximoDoAno(ano: number, vistos: (string | null | undefined)[], historico: { numero: string }[], usados: (string | undefined)[] = []): string {
+  const ultimo = ultimoDoAno(ano, vistos) ?? ultimoDoAno(ano, historico.map((h) => h.numero));
+  // Sem nenhum no ano: "001" com os mesmos dígitos do último de outro ano ("0123/2026" -> "0001/2027").
+  const qualquer = vistos.reduce<string | null>((m, x) => maiorNumero(m, x), null);
+  return proximoNumero(ultimoDoAno(ano, [ultimo, ...usados]) ?? qualquer, ano);
+}
+
 interface Pedido {
   valores: Partial<Record<CampoComunicado, string>>;
   achados: CampoComunicado[];
@@ -124,6 +144,11 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
   // Pasta "Madeireiras 2" do computador: o último comunicado emitido (PDF/Excel) da empresa.
   const [pasta, setPasta] = useState<{ p: Pasta; ok: boolean } | null>(null);
   const [daPasta, setDaPasta] = useState<UltimoDaPasta | null | "lendo">(null);
+  // Comunicados do modelo novo já emitidos, por ano (registro do site). `carga` sobe quando chegam (ou quando
+  // a pasta é lida), para renumerar os que estão em edição.
+  const [emitidos, setEmitidos] = useState<Record<number, { numeros: string[]; ultimo: ComunicadoEmitido | null }>>({});
+  const [carga, setCarga] = useState(0);
+  const [anos] = useState(() => anosDeEmissao());
 
   useEffect(() => {
     if (!pastaSuportada()) return;
@@ -138,7 +163,11 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
     let vivo = true;
     setDaPasta("lendo");
     ultimoDaPasta(pasta.p, e)
-      .then((r) => vivo && setDaPasta(r))
+      .then((r) => {
+        if (!vivo) return;
+        setDaPasta(r);
+        setCarga((c) => c + 1);
+      })
       .catch(() => vivo && setDaPasta(null));
     return () => {
       vivo = false;
@@ -167,7 +196,16 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
   const empresa = lista.find((e) => e.cnpj === cnpj) ?? null;
   const numeroDaPasta = daPasta && daPasta !== "lendo" ? daPasta.numero : null;
   // Último emitido = o maior entre o site, o Excel do modelo e a pasta (PDF/Excel).
-  const ultimoEmitido = maiorNumero(maiorNumero(salvo?.ultimoNumero, modelo?.campos.numero?.valor), numeroDaPasta);
+  const numerosVistos = [
+    salvo?.ultimoNumero,
+    modelo?.campos.numero?.valor,
+    ...(daPasta && daPasta !== "lendo" ? Object.values(daPasta.porAno) : []),
+    ...Object.values(emitidos).flatMap((e) => e.numeros),
+  ];
+  const seguinte = (ano: number, usados: (string | undefined)[] = []) => proximoDoAno(ano, numerosVistos, salvo?.historico ?? [], usados);
+  const ultimosPorAno = anos.map((a) => ultimoDoAno(a, numerosVistos)).filter(Boolean);
+  // O último do ano corrente no site (para comparar com a pasta).
+  const noSite = ultimoDoAno(new Date().getFullYear(), [salvo?.ultimoNumero, ...Object.values(emitidos).flatMap((e) => e.numeros)]);
   const numeroEhAviso = !!modelo?.campos.aviso && modelo.campos.aviso.valor === modelo.campos.numero?.valor;
   // Os terceiros cadastrados e a própria empresa (a Madepallete/TLP também tratam o material delas).
   const tomadores = useMemo((): Tomador[] => {
@@ -197,10 +235,11 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
           if (!vivo) return;
           setModelo(m);
           const base = Object.fromEntries(Object.values(m.campos).map((c) => [c!.campo, c!.valor])) as Partial<Record<CampoComunicado, string>>;
-          base.numero = proximoNumero(maiorNumero(j.ultimoNumero, m.campos.numero?.valor), new Date().getFullYear());
+          base.numero = proximoDoAno(new Date().getFullYear(), [j.ultimoNumero, m.campos.numero?.valor], j.historico ?? []);
           if (m.campos.duracao) base.duracao = duracaoDe(cnpj);
           setPedidos([{ valores: completarTabela(m, base), achados: [], avisos: [] }]);
           setSel(0);
+          setCarga((c) => c + 1);
         } catch (e) {
           setErro(e instanceof Error ? e.message : "Não consegui ler o modelo.");
         }
@@ -211,20 +250,46 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
     };
   }, [cnpj, senha, sair, versao]);
 
+  // Os já emitidos no modelo novo (2027 em diante).
+  useEffect(() => {
+    if (!cnpj) return;
+    let vivo = true;
+    Promise.all(anos.filter((a) => a >= ANO_MODELO_NOVO).map(async (a) => [a, await listarEmitidos(senha, soDigitos(cnpj), a)] as const))
+      .then((r) => {
+        if (!vivo) return;
+        setEmitidos(Object.fromEntries(r));
+        setCarga((c) => c + 1);
+      })
+      .catch((e) => vivo && setErro(e instanceof Error ? e.message : "Não consegui ler os comunicados já emitidos."));
+    return () => {
+      vivo = false;
+    };
+  }, [cnpj, senha, anos]);
+
+  /** Refaz a numeração dos comunicados em edição, cada ano na sua sequência. */
+  function renumerar(quais: (numero: string | undefined) => boolean) {
+    setPedidos((ps) => {
+      const usados = ps.map((x) => x.valores.numero).filter((n) => !quais(n));
+      return ps.map((x) => {
+        if (!quais(x.valores.numero)) return x;
+        const numero = seguinte(anoDoNumero(x.valores.numero) ?? new Date().getFullYear(), usados);
+        usados.push(numero);
+        return { ...x, valores: { ...x.valores, numero } };
+      });
+    });
+  }
   // A pasta achou um número maior que o do site (emitido pelo Excel ou no outro computador): a numeração
   // dos comunicados em edição segue a partir dele.
   useEffect(() => {
     if (!numeroDaPasta || numeroEhAviso) return;
-    const ano = new Date().getFullYear();
-    setPedidos((ps) => {
-      let n = ultimoEmitido;
-      return ps.map((x) => {
-        n = proximoNumero(n, ano);
-        return { ...x, valores: { ...x.valores, numero: n } };
-      });
-    });
+    renumerar((n) => !ehModeloNovo(n));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [numeroDaPasta]);
+  useEffect(() => {
+    if (!carga || numeroEhAviso) return;
+    renumerar((n) => ehModeloNovo(n));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [carga]);
 
   function escolher(c: string) {
     setCnpj(c);
@@ -236,6 +301,7 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
     setTexto("");
     setErro(null);
     setDaPasta(null);
+    setEmitidos({});
   }
 
   async function ligarPasta() {
@@ -362,8 +428,12 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
   function identificar(textoUsado = texto) {
     if (!modelo || !empresa) return;
     const doModelo = Object.fromEntries(Object.values(modelo.campos).map((c) => [c!.campo, c!.valor])) as Partial<Record<CampoComunicado, string>>;
-    // Um comunicado por tratamento; números em sequência (na Mann/Exata, o número do aviso).
-    let numero = ultimoEmitido ?? "";
+    // Já emitiu no modelo novo: o "último comunicado" é o de lá (o Excel parou no último de 2026).
+    const novo = Object.values(emitidos).reverse().find((e) => e.ultimo)?.ultimo?.valores ?? {};
+    for (const c of Object.keys(modelo.campos) as CampoComunicado[]) if (c !== "observacao" && novo[c]) doModelo[c] = novo[c];
+    // Um comunicado por tratamento; números em sequência (na Mann/Exata, o número do aviso). O ano é o da data
+    // do tratamento: pedido de janeiro feito em dezembro já sai com o nº do ano novo.
+    const usados: string[] = [];
     const lidos = interpretarPedido(textoUsado, {
       tomadores,
       prestadora: !!regraDe(empresa).prestadora,
@@ -375,8 +445,11 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
     }).map((r) => {
       if (numeroEhAviso && r.achados.includes("aviso")) r.valores.numero = r.valores.aviso!;
       else {
-        numero = proximoNumero(numero, new Date().getFullYear());
+        const doTratamento = r.achados.includes("data") ? +(r.valores.data ?? "").slice(-4) : 0;
+        const numero = seguinte(anos.includes(doTratamento) ? doTratamento : new Date().getFullYear(), usados);
+        usados.push(numero);
         r.valores.numero = numero;
+        if (numeroEhAviso) r.valores.aviso = numero;
       }
       if (modelo.campos.duracao) r.valores.duracao = duracaoDe(empresa.cnpj);
       return { valores: completarTabela(modelo, r.valores), achados: r.achados, avisos: r.avisos, clientes: r.clientes };
@@ -385,6 +458,23 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
     setSel(0);
     setUltimoExcel(null);
     if (lidos.length > 1) setToast(`${lidos.length} comunicados identificados no pedido: confira cada um.`);
+  }
+
+  /** Passa o comunicado aberto para a numeração de outro ano (e para o modelo dele). */
+  function trocarAno(ano: number, mudar: Partial<Record<CampoComunicado, string>> = {}) {
+    setPedidos((ps) => {
+      const i = Math.min(sel, ps.length - 1);
+      const numero = seguinte(ano, ps.filter((_, k) => k !== i).map((x) => x.valores.numero));
+      return ps.map((x, k) => (k === i ? { ...x, valores: { ...x.valores, ...mudar, numero, ...(numeroEhAviso ? { aviso: numero } : {}) } } : x));
+    });
+  }
+
+  function mudarCampo(c: CampoComunicado, valor: string) {
+    // A data passou para outro ano: o nº acompanha (dá para voltar no botão do ano).
+    const antes = (valores.data ?? "").match(/^\d{2}\/\d{2}\/(\d{4})$/)?.[1];
+    const agora = c === "data" ? valor.match(/^\d{2}\/\d{2}\/(\d{4})$/)?.[1] : undefined;
+    if (agora && agora !== antes && anos.includes(+agora) && +agora !== anoDoNumero(valores.numero)) return trocarAno(+agora, { data: valor });
+    setValores((v) => ({ ...v, [c]: valor }));
   }
 
   function trocarTomador(razaoCnpj: string) {
@@ -425,16 +515,37 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
       setSel(semNumero);
       return setToast("Informe o número de todos os comunicados.");
     }
+    // De 2027 em diante, o modelo do site; os outros seguem no Excel da empresa.
+    const novos = pedidos.filter((x) => ehModeloNovo(x.valores.numero));
+    const noExcel = pedidos.filter((x) => !ehModeloNovo(x.valores.numero));
     setOcupado(true);
     try {
       const fontes = await baixarFontes();
       const pdfs: { nome: string; bytes: Uint8Array }[] = [];
+      if (novos.length) {
+        const registros: ComunicadoEmitido[] = novos.map((x) => {
+          const numero = x.valores.numero!.trim();
+          const { base, sufixo } = partirNumero(numero);
+          return { numero, situacao: situacaoDe(numero), valores: { ...x.valores, numero }, referencia: sufixo ? { numero: base, mudancas: [] } : null, emitidoEm: new Date().toISOString() };
+        });
+        for (const [i, r] of registros.entries()) pdfs.push({ nome: nomeDoPdf(r.numero, novos[i].valores.cidade), bytes: await pdfDoComunicado(empresa, modelo, salvo.bytes, r) });
+        // Só entrega o PDF depois de o nº estar registrado (dois computadores não emitem o mesmo).
+        if (!(await registrarPerguntando(senha, soDigitos(empresa.cnpj), registros))) return;
+        setEmitidos((e) => {
+          const out = { ...e };
+          for (const r of registros) {
+            const a = anoDoNumero(r.numero)!;
+            out[a] = { numeros: [...new Set([r.numero, ...(out[a]?.numeros ?? [])])], ultimo: r.situacao === "emitido" ? r : (out[a]?.ultimo ?? null) };
+          }
+          return out;
+        });
+      }
       // O PDF é o próprio Excel do modelo preenchido, desenhado como o Excel imprime (idêntico ao Excel).
       // Todos os campos são escritos (os modelos da Mann/Exata têm fórmulas que puxariam o anterior).
       const celulas = Object.values(modelo.campos).map((c) => c!.celula);
       const preenchido = (v: Partial<Record<CampoComunicado, string>>) =>
         preencherComunicado(salvo.bytes!, modelo, Object.fromEntries(Object.keys(modelo.campos).map((k) => [k, v[k as CampoComunicado] ?? ""])));
-      for (const x of pedidos) {
+      for (const x of noExcel) {
         const numero = x.valores.numero!.trim();
         const bytes = await excelParaPdf(await preenchido(x.valores), fontes, { aba: modelo.aba, ajustar: celulas });
         pdfs.push({ nome: nomeDoPdf(numero, x.valores.cidade), bytes });
@@ -466,10 +577,11 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
       }
       if (jaExistiam.length) ondeFoi += ` — já existia na pasta (não sobrescrevi, baixei): ${jaExistiam.join(", ")}`;
       else if (destino && !salvosNaPasta.length) ondeFoi = " (não consegui gravar na pasta: baixei o arquivo)";
-      // Excel do último emitido: fica como o modelo da empresa.
-      const ultimo = pedidos[pedidos.length - 1];
-      let excel = await preenchido(ultimo.valores);
-      const numeroUltimo = ultimo.valores.numero!.trim();
+      // Excel do último emitido nele: fica como o modelo da empresa (os de 2027 não mexem no Excel nem no
+      // último nº de 2026).
+      const ultimo = noExcel[noExcel.length - 1];
+      let excel = ultimo ? await preenchido(ultimo.valores) : salvo.bytes;
+      const numeroUltimo = (ultimo ?? pedidos[pedidos.length - 1]).valores.numero!.trim();
       // Tomador = a própria empresa (Madepallete): os clientes do pedido entram na aba "Clientes (2)", no
       // Excel do site e no da pasta da empresa.
       const proprio = soDigitos(empresa.cnpj);
@@ -491,14 +603,14 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
         } else avisoClientes = " Clientes lançados na aba Clientes (2) (no Excel do site; ligue a pasta para gravar também no da empresa).";
         if (r.semCnpj.length) avisoClientes += ` Cliente novo sem CNPJ: ${r.semCnpj.join(", ")} — preencha na planilha.`;
       }
-      setUltimoExcel({ bytes: excel, nome: nomeDoArquivo(salvo.nomeModelo, numeroUltimo, empresa.apelido) });
+      if (ultimo) setUltimoExcel({ bytes: excel, nome: nomeDoArquivo(salvo.nomeModelo, numeroUltimo, empresa.apelido) });
       const res = await fetch("/api/comunicados/modelo", {
         method: "PUT",
         headers: { "Content-Type": "application/json", ...cabecalhoSenha(senha) },
         body: JSON.stringify({
           cnpj: empresa.cnpj,
-          ultimoNumero: numeroUltimo,
-          emitido: paraBase64(excel),
+          ...(ultimo ? { ultimoNumero: numeroUltimo } : {}),
+          ...(excel !== salvo.bytes ? { emitido: paraBase64(excel) } : {}),
           emitidos: pedidos.map((x) => ({ numero: x.valores.numero ?? "", data: x.valores.data ?? "", horario: x.valores.horario ?? "" })),
         }),
       });
@@ -506,17 +618,25 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
         s
           ? {
               ...s,
-              ultimoNumero: numeroUltimo,
+              ...(ultimo ? { ultimoNumero: numeroUltimo } : {}),
               bytes: excel,
               historico: [...s.historico, ...pedidos.map((x) => ({ numero: x.valores.numero ?? "", data: x.valores.data ?? "", horario: x.valores.horario ?? "" }))].slice(-60),
             }
           : s
       );
-      if (salvosNaPasta.length && destino) setDaPasta({ ...destino, numero: maiorNumero(destino.numero, numeroUltimo), arquivo: salvosNaPasta[salvosNaPasta.length - 1] });
+      if (salvosNaPasta.length && destino) {
+        const numeros = pedidos.map((x) => x.valores.numero!.trim());
+        const porAno = { ...destino.porAno };
+        for (const x of numeros) porAno[anoDoNumero(x)!] = ultimoDoAno(anoDoNumero(x)!, [porAno[anoDoNumero(x)!], x])!;
+        const numero = ultimoDoAno(new Date().getFullYear(), [destino.numero, ...numeros]);
+        setDaPasta({ ...destino, porAno, numero, nomes: [...destino.nomes, ...salvosNaPasta], arquivo: numero === destino.numero ? destino.arquivo : salvosNaPasta[salvosNaPasta.length - 1] });
+      }
       setToast(
         res.ok
-          ? `${pdfs.length === 1 ? `Comunicado ${numeroUltimo} salvo em PDF` : `${pdfs.length} comunicados salvos em PDF${salvosNaPasta.length ? "" : " (.zip)"}`}${ondeFoi}. A planilha ficou com o último (${numeroUltimo}).${avisoClientes}`
-          : `PDF gerado${ondeFoi}, mas não consegui guardar o último emitido: confira a numeração na próxima vez.`
+          ? `${pdfs.length === 1 ? `Comunicado ${numeroUltimo} salvo em PDF` : `${pdfs.length} comunicados salvos em PDF${salvosNaPasta.length ? "" : " (.zip)"}`}${ondeFoi}.${ultimo ? ` A planilha ficou com o último (${numeroUltimo}).` : ""}${avisoClientes}`
+          : ultimo
+            ? `PDF gerado${ondeFoi}, mas não consegui guardar o último emitido: confira a numeração na próxima vez.`
+            : `Comunicado registrado e PDF gerado${ondeFoi}, mas não consegui guardar os horários e clientes no site.`
       );
     } catch (e) {
       setToast(e instanceof Error ? e.message : "Não foi possível gerar o comunicado.");
@@ -526,6 +646,8 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
   }
 
   const campos = modelo ? ROTULOS_COMUNICADO.filter(([c]) => modelo.campos[c]) : [];
+  const soRegistro = (s: string | null | undefined) => (s ?? "").toUpperCase().match(/BR-?\s*[A-Z]{2}-?\s*\d+/)?.[0].replace(/[^A-Z0-9]/g, "") ?? "";
+  const registroDiferente = !!soRegistro(empresa?.regMapa) && !!soRegistro(modelo?.registro) && soRegistro(empresa?.regMapa) !== soRegistro(modelo?.registro);
   const longo = new Set<CampoComunicado>(["tomador", "local", "quantidade", "produto", "observacao"]);
 
   return (
@@ -574,7 +696,7 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
         <div className="toolbar" style={{ marginBottom: 10 }}>
           <span className="hint">
             Modelo: {salvo.salvo ? `“${salvo.nomeModelo ?? "comunicado.xlsx"}”` : "ainda não carregado"}
-            {ultimoEmitido ? ` · último comunicado: ${ultimoEmitido}` : ""}
+            {ultimosPorAno.length ? ` · último comunicado: ${ultimosPorAno.join(" e ")}` : ""}
           </span>
         </div>
       )}
@@ -607,10 +729,10 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
             <p className="hint">
               Pasta “{daPasta.pasta}”: {daPasta.numero ? <b>{daPasta.numero}</b> : "nenhum comunicado deste ano"}
               {daPasta.arquivo ? ` (${daPasta.arquivo})` : ""}
-              {daPasta.numero && maiorNumero(salvo.ultimoNumero, daPasta.numero) === daPasta.numero && daPasta.numero !== salvo.ultimoNumero
+              {daPasta.numero && maiorNumero(noSite, daPasta.numero) === daPasta.numero && daPasta.numero !== noSite
                 ? " — mais novo que o do site: a numeração segue a pasta."
-                : salvo.ultimoNumero && daPasta.numero !== salvo.ultimoNumero
-                  ? ` — o site já está no ${salvo.ultimoNumero} (o PDF dele ainda não foi salvo na pasta?).`
+                : noSite && daPasta.numero !== noSite
+                  ? ` — o site já está no ${noSite} (o PDF dele ainda não foi salvo na pasta?).`
                   : " — confere com o site."}
               <br />O PDF gerado é salvo em “{daPasta.caminhoDestino}”.
             </p>
@@ -620,7 +742,7 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
 
       {empresa && salvo?.bytes && modelo && (
         <RetificarComunicado
-          key={empresa.cnpj}
+          key={`ret-${empresa.cnpj}`}
           senha={senha}
           sair={sair}
           empresa={empresa}
@@ -629,6 +751,12 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
           nomeModelo={salvo.nomeModelo}
           mann={numeroEhAviso}
           pasta={pasta?.ok && daPasta && daPasta !== "lendo" ? daPasta : null}
+          emitidos={Object.values(emitidos).flatMap((e) => e.numeros)}
+          nomeDoPdf={nomeDoPdf}
+          onRegistrado={(numero) => {
+            const a = anoDoNumero(numero)!;
+            setEmitidos((e) => ({ ...e, [a]: { ultimo: e[a]?.ultimo ?? null, numeros: [...new Set([numero, ...(e[a]?.numeros ?? [])])] } }));
+          }}
           onToast={setToast}
         />
       )}
@@ -722,7 +850,8 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
                 className="btn btn-sm"
                 onClick={() => {
                   const ult = pedidos[pedidos.length - 1];
-                  setPedidos((ps) => [...ps, { valores: { ...ult.valores, numero: proximoNumero(ult.valores.numero, new Date().getFullYear()) }, achados: [], avisos: [] }]);
+                  const numero = seguinte(anoDoNumero(ult.valores.numero) ?? new Date().getFullYear(), pedidos.map((x) => x.valores.numero));
+                  setPedidos((ps) => [...ps, { valores: { ...ult.valores, numero, ...(numeroEhAviso ? { aviso: numero } : {}) }, achados: [], avisos: [] }]);
                   setSel(pedidos.length);
                 }}
               >
@@ -741,6 +870,27 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
                 </button>
               )}
             </div>
+            <div className="toolbar" style={{ marginBottom: 10, flexWrap: "wrap", gap: 6 }} role="group" aria-label="Numeração do comunicado">
+              <span className="hint">Numeração de</span>
+              {anos.map((a) => (
+                <button key={a} type="button" className={`btn btn-sm${a === anoDoNumero(valores.numero) ? " primary" : ""}`} aria-pressed={a === anoDoNumero(valores.numero)} onClick={() => a !== anoDoNumero(valores.numero) && trocarAno(a)}>
+                  {a}
+                </button>
+              ))}
+              <span className="hint">
+                {ehModeloNovo(valores.numero) ? "Sai no modelo novo do site." : "Sai no Excel da empresa, como sempre."}
+              </span>
+            </div>
+            {ehModeloNovo(valores.numero) && registroDiferente && (
+              <div className="alert-box">
+                <h4>Confira o registro no MAPA</h4>
+                <ul>
+                  <li>
+                    No cadastro está {empresa.regMapa} (é o que sai no comunicado novo) e no Excel, {modelo.registro?.replace(/^.*?(BR)/i, "$1")}.
+                  </li>
+                </ul>
+              </div>
+            )}
             <div className="form-grid tres">
               {campos.map(([c, , rotulo]) => (
                 <div className={`field${longo.has(c) ? " full" : ""}`} key={c}>
@@ -767,7 +917,7 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
                       style={{ width: "100%", resize: "vertical" }}
                     />
                   ) : (
-                    <input id={`com-${c}`} value={valores[c] ?? ""} onChange={(e) => setValores((v) => ({ ...v, [c]: e.target.value }))} />
+                    <input id={`com-${c}`} value={valores[c] ?? ""} onChange={(e) => mudarCampo(c, e.target.value)} />
                   )}
                 </div>
               ))}
@@ -782,7 +932,8 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
                 </button>
               )}
               <span className="hint">
-                Sai em PDF, com o logo da empresa; vários de uma vez vêm num .zip. A planilha da empresa fica com o último emitido.
+                Sai em PDF, com o logo da empresa; vários de uma vez vêm num .zip.
+                {pedidos.some((x) => !ehModeloNovo(x.valores.numero)) ? " A planilha da empresa fica com o último emitido." : ""}
               </span>
             </div>
           </div>
