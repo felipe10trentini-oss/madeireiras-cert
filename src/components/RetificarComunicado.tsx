@@ -89,7 +89,7 @@ export function RetificarComunicado({ senha, sair, empresa, modelo, bytesModelo,
   const numero = numeroManual ?? (orig ? `${base}-${sufixo}` : "");
   const motivo = obs ?? motivoPadrao(tipo, mudou, mann);
   // Campos que não estavam no arquivo: ficam como no modelo (último comunicado) — o operador confere.
-  const faltando = orig ? (Object.keys(modelo.campos) as CampoComunicado[]).filter((c) => c !== "observacao" && !orig[c]?.trim()) : [];
+  const faltando = orig ? (Object.keys(modelo.campos) as CampoComunicado[]).filter((c) => c !== "observacao" && !(novo && c === "aviso") && !orig[c]?.trim()) : [];
 
   function limpar() {
     setArquivo(null);
@@ -160,6 +160,7 @@ export function RetificarComunicado({ senha, sair, empresa, modelo, bytesModelo,
       delete valores.observacao;
       let pdf: Uint8Array;
       if (novo) {
+        if (mann) valores.aviso = valores.numero;
         const umaLinha = (s: string | undefined) => (s ?? "").trim().replace(/\s*\n\s*/g, " / ") || "-";
         const referencia = { numero: orig.numero!.trim(), mudancas: mudou.map((c) => `${NOME_CURTO[c] ?? ROTULO[c]} de ${umaLinha(orig[c])} para ${umaLinha(novos[c])}`) };
         const registro = { numero: valores.numero, situacao: situacaoDe(valores.numero), valores: { ...valores, observacao: motivo.trim() }, referencia, emitidoEm: new Date().toISOString() };

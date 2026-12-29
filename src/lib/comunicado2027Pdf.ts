@@ -5,7 +5,7 @@
 import fontkit from "@pdf-lib/fontkit";
 import JSZip from "jszip";
 import { clip, closePath, degrees, endPath, lineTo, moveTo, PDFDocument, popGraphicsState, pushGraphicsState, rgb, type PDFFont, type PDFImage, type RGB } from "pdf-lib";
-import type { CampoComunicado } from "./comunicadoModelo";
+import type { CampoComunicado, ModeloComunicado } from "./comunicadoModelo";
 import { partirNumero } from "./comunicadoRetificacao";
 import { QUADROS_2027, type Quadro2027 } from "./comunicado2027Texto";
 import type { FontesPdf } from "./declaracaoLgPdf";
@@ -21,9 +21,8 @@ export interface LogoComunicado {
 }
 
 export interface EmpresaComunicado {
-  razaoSocial: string;
-  cnpj: string;
-  endereco?: string | null;
+  /** Nome da empresa e as linhas do endereço, CEP/cidade, CNPJ e CREA (ver cabecalhoDe). */
+  cabecalho: string[];
   regMapa?: string | null;
   logo?: LogoComunicado | null;
 }
@@ -55,11 +54,26 @@ export function partirTomador(t: string): { nome: string; cnpj: string } {
   return { nome: m[1].trim(), cnpj: m[2].replace(/\D/g, "").replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5") };
 }
 
-/** Cidade/UF no fim do endereço do cadastro ("… - Quedas do Iguaçu - PR"), ou "". */
-export function cidadeUf(endereco: string | null | undefined): string {
-  const t = (endereco ?? "").replace(/CEP\s*:?\s*/gi, " ").replace(/\d{2}\.?\d{3}\s*-\s*\d{3}/g, " ").replace(/[-–,\s]*Brasil\.?\s*$/i, "").replace(/[-–,.;\s]+$/, "");
-  const m = t.match(/([A-Za-zÀ-ÿ'][A-Za-zÀ-ÿ' ]+?)\s*[-–/,]\s*([A-Z]{2})$/);
-  return m ? `${m[1].trim()}/${m[2]}` : "";
+/**
+ * Cabeçalho completo da empresa, como no Excel dela: nome, endereço, CEP/cidade, CNPJ e CREA. Em várias planilhas
+ * a célula do nome tem, escondido nas linhas de baixo, o endereço de outra empresa: vale só a primeira linha de
+ * cada célula. Sem o CNPJ no Excel (MG Comex: o cabeçalho é uma imagem), sai do cadastro.
+ */
+export function cabecalhoDe(m: Pick<ModeloComunicado, "cabecalho" | "tabela">, e: { razaoSocial: string; cnpj: string; endereco?: string | null; crea?: string | null }): string[] {
+  const limpar = (s: string) => s.replace(/\s+/g, " ").replace(/^[\s/;,-]+|[\s/;,-]+$/g, "");
+  const linhas = m.cabecalho.flatMap((c) => (m.tabela ? c.split(/\r?\n/) : c.trim().split(/\r?\n/).slice(0, 1))).map(limpar).filter(Boolean);
+  const temCnpj = linhas.some((l) => /\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}/.test(l));
+  if (!temCnpj || linhas.length < 2) {
+    return [e.razaoSocial, e.endereco ?? "", [`CNPJ: ${e.cnpj}`, e.crea ? `Reg. CREA: ${e.crea.replace(/^\s*(?:Reg\.?\s*)?CREA\s*:?\s*/i, "")}` : ""].filter(Boolean).join(" - ")].map(limpar).filter(Boolean);
+  }
+  if (!m.tabela) return linhas;
+  // Quadro da CJ, um dado por linha: nome, endereço, CNPJ + CREA, telefone + e-mail.
+  const nome = linhas.find((l) => /\b(?:LTDA|EIRELI|S\.?A|ME|EPP)\b\.?$/i.test(l)) ?? e.razaoSocial;
+  const tira = (re: RegExp) => linhas.filter((l) => l !== nome && re.test(l));
+  const doc = tira(/\bCNPJ\b|\bCREA\b/i).sort((a, b) => +/CREA/i.test(a) - +/CREA/i.test(b));
+  const contato = tira(/telefone|\bfone\b|e-?mail|@/i).filter((l) => !doc.includes(l));
+  const resto = linhas.filter((l) => l !== nome && !doc.includes(l) && !contato.includes(l));
+  return [nome, ...resto, doc.join(" - "), contato.join(" - ")].filter(Boolean);
 }
 
 const attr = (tag: string, k: string) => tag.match(new RegExp(`\\s${k}="([^"]*)"`))?.[1];
@@ -127,7 +141,7 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
   const sit = situacaoDe(numero);
   const S = SITUACAO[sit];
   doc.setTitle(`Comunicado de tratamento ${numero}`);
-  doc.setAuthor(c.empresa.razaoSocial);
+  doc.setAuthor(c.empresa.cabecalho[0] ?? "");
   doc.setCreator("Certificados Madeireiras");
   doc.setCreationDate(c.emitidoEm);
 
@@ -167,12 +181,11 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
   const tom = partirTomador(v("tomador"));
   const ouTraco = (t: string) => t || "-";
   const frase = (t: string) => (/[a-zà-ÿ]/.test(t) ? t : t.charAt(0) + t.slice(1).toLowerCase()); // CJ: "PALETES DE MADEIRA"
-  const textos: Record<Quadro2027, string> = {
+  const textos: Record<Exclude<Quadro2027, "aviso">, string> = {
     tomador: ouTraco(tom.nome),
     cnpj: ouTraco(tom.cnpj),
     local: ouTraco(v("local")),
     destino: v("destino") || "Indefinido",
-    aviso: v("aviso") || "N/A",
     unidade: ouTraco(v("unidade")),
     produto: ouTraco(frase(v("produto"))),
     volumes: v("volumes") || "Unidades",
@@ -189,12 +202,13 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
   const col = L - 2 * PAD;
   const larguraDe = (n: number) => (col * n) / 6;
   const qtdLonga = textos.quantidade.includes("\n") || b.widthOfTextAtSize(limpa(textos.quantidade), VAL) > larguraDe(1) - 12;
-  const grade: [Quadro2027, number][][] = [
+  type Quadro = keyof typeof textos;
+  const grade: [Quadro, number][][] = [
     [["tomador", 4], ["cnpj", 2]],
-    v("unidade") ? [["local", 3], ["destino", 1], ["aviso", 1], ["unidade", 1]] : [["local", 4], ["destino", 1], ["aviso", 1]],
+    v("unidade") ? [["local", 4], ["destino", 1], ["unidade", 1]] : [["local", 5], ["destino", 1]],
     ...(qtdLonga
-      ? ([[["produto", 4], ["volumes", 1], ["marcas", 1]], [["quantidade", 6]]] as [Quadro2027, number][][])
-      : ([[["produto", 3], ["volumes", 1], ["quantidade", 1], ["marcas", 1]]] as [Quadro2027, number][][])),
+      ? ([[["produto", 4], ["volumes", 1], ["marcas", 1]], [["quantidade", 6]]] as [Quadro, number][][])
+      : ([[["produto", 3], ["volumes", 1], ["quantidade", 1], ["marcas", 1]]] as [Quadro, number][][])),
   ];
   const linhasGrade = grade.map((l) => {
     const cels = l.map(([k, n]) => ({ k, n, linhas: quebrar(textos[k], b, VAL, larguraDe(n) - 12) }));
@@ -203,7 +217,7 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
   const hGrade = linhasGrade.reduce((s, l) => s + l.h, 0);
 
   // Faixa do tratamento.
-  const partes: [Quadro2027, number][] = [["modalidade", 1.7], ["data", 1.1], ["horario", 1], ["duracao", 0.9], ["temperatura", 1]];
+  const partes: [Quadro, number][] = [["modalidade", 1.7], ["data", 1.1], ["horario", 1], ["duracao", 0.9], ["temperatura", 1]];
   const soma = partes.reduce((s, x) => s + x[1], 0);
   const trat = partes.map(([k, n]) => {
     const w = (col * n) / soma;
@@ -216,9 +230,40 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
   const ref = c.referencia ? [sit === "cancelado" ? `Cancela o nº ${c.referencia.numero}` : `Retifica o nº ${c.referencia.numero}`, ...(sit === "cancelado" ? ["dados do comunicado original"] : mud)].join(" · ") : "";
   const linhasRef = ref ? quebrar(ref, b, 8.75, L - 2 * PAD) : [];
   const hRef = linhasRef.length ? linhasRef.length * 11.5 + 8 : 0;
-  const hTopo = 54;
   const hObs = obs.length * 12;
   const hRodape = 24;
+
+  // Cabeçalho da empresa: o nº e a situação à direita; logo, nome e dados à esquerda.
+  const tamNum = 21;
+  const wNum = b.widthOfTextAtSize(numero, tamNum);
+  const wTag = b.widthOfTextAtSize(S.nome, 8.25) + 14;
+  const wDir = wNum + 7 + wTag + 2 * PAD;
+  let img: PDFImage | null = null;
+  const logo = c.empresa.logo;
+  if (logo) {
+    try {
+      img = logo.tipo === "png" ? await doc.embedPng(logo.bytes) : await doc.embedJpg(logo.bytes);
+    } catch {
+      img = null; // imagem que o PDF não aceita: sai sem logo
+    }
+  }
+  const corte = logo?.corte ?? { l: 0, t: 0, r: 0, b: 0 };
+  const wi = img ? img.width * (1 - corte.l - corte.r) : 0;
+  const hi = img ? img.height * (1 - corte.t - corte.b) : 0;
+  const kLogo = img ? Math.min(100 / wi, 46 / hi) : 0;
+  const wLogo = img ? Math.max(52, wi * kLogo + 6) : 0;
+  const xEmp = MARGEM + PAD + (img ? wLogo + 11 : 0);
+  const wEmp = MARGEM + L - wDir - 8 - xEmp;
+  const nome = ajustar(c.empresa.cabecalho[0] ?? "", b, 11.5, 8.5, wEmp, 1);
+  const nomeLin = nome.linhas.slice(0, 2);
+  const mapa = (c.empresa.regMapa ?? "").replace(/^.*?(BR)/i, "$1").replace(/\s+/g, "");
+  const info = c.empresa.cabecalho.slice(1).flatMap((l) => quebrar(l, r, 8.25, wEmp));
+  // O registro do MAPA em destaque, na última linha quando cabe.
+  const junto = info.length > 0 && r.widthOfTextAtSize(`${info[info.length - 1]} · MAPA `, 8.25) + b.widthOfTextAtSize(mapa, 8.25) <= wEmp;
+  if (mapa && !junto) info.push("");
+  const hEmp = nomeLin.length * nome.tam * 1.15 + info.length * 10.5 + 1;
+  const hTopo = Math.max(60, hEmp + 14);
+
   const altura = Math.max(330, hTopo + hRef + 12 + hGrade + 10 + hTrat + 10 + hObs + 10 + hRodape);
   const ALT = Math.max(MEIA_FOLHA, altura + 2 * MARGEM);
 
@@ -233,45 +278,20 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
     pg.drawSvgPath(`M ${k} 0 H ${w - k} Q ${w} 0 ${w} ${k} V ${h - k} Q ${w} ${h} ${w - k} ${h} H ${k} Q 0 ${h} 0 ${h - k} V ${k} Q 0 0 ${k} 0 Z`, { x, y: ALT - y, color: cor, borderWidth: 0 });
 
   // Faixa de cima: logo, empresa e o nº com a situação.
-  const tamNum = 21;
-  const wNum = b.widthOfTextAtSize(numero, tamNum);
-  const wTag = b.widthOfTextAtSize(S.nome, 8.25) + 14;
-  const wDir = wNum + 7 + wTag + 2 * PAD;
   ret(X, T, L, hTopo, VERDE);
   ret(X + L - wDir, T, wDir, hTopo, VERDE_ESCURO);
-  let xe = X + PAD;
-  if (c.empresa.logo) {
-    const { bytes, tipo, corte } = c.empresa.logo;
-    let img: PDFImage | null = null;
-    try {
-      img = tipo === "png" ? await doc.embedPng(bytes) : await doc.embedJpg(bytes);
-    } catch {
-      img = null; // imagem que o PDF não aceita: sai sem logo
-    }
-    if (img) {
-      const wi = img.width * (1 - corte.l - corte.r);
-      const hi = img.height * (1 - corte.t - corte.b);
-      const k = Math.min(100 / wi, 40 / hi);
-      const [w, h] = [wi * k, hi * k];
-      const wc = Math.max(46, w + 6);
-      arredondado(xe, T + 4, wc, 46, 3, BRANCO);
-      const x0 = xe + (wc - w) / 2;
-      const y0 = ALT - (T + 4 + (46 - h) / 2) - h;
-      pg.pushOperators(pushGraphicsState(), moveTo(x0, y0), lineTo(x0 + w, y0), lineTo(x0 + w, y0 + h), lineTo(x0, y0 + h), closePath(), clip(), endPath());
-      pg.drawImage(img, { x: x0 - img.width * corte.l * k, y: y0 - img.height * corte.b * k, width: img.width * k, height: img.height * k });
-      pg.pushOperators(popGraphicsState());
-      xe += wc + 11;
-    }
+  const meio = T + hTopo / 2;
+  if (img) {
+    const [w, h] = [wi * kLogo, hi * kLogo];
+    arredondado(X + PAD, meio - 26, wLogo, 52, 3, BRANCO);
+    const x0 = X + PAD + (wLogo - w) / 2;
+    const y0 = ALT - meio - h / 2;
+    pg.pushOperators(pushGraphicsState(), moveTo(x0, y0), lineTo(x0 + w, y0), lineTo(x0 + w, y0 + h), lineTo(x0, y0 + h), closePath(), clip(), endPath());
+    pg.drawImage(img, { x: x0 - img.width * corte.l * kLogo, y: y0 - img.height * corte.b * kLogo, width: img.width * kLogo, height: img.height * kLogo });
+    pg.pushOperators(popGraphicsState());
   }
-  const wEmp = X + L - wDir - 8 - xe;
-  const nome = ajustar(c.empresa.razaoSocial, b, 11.5, 8.5, wEmp, 1);
-  const nomeLin = nome.linhas.slice(0, 2);
-  const mapa = (c.empresa.regMapa ?? "").replace(/^.*?(BR)/i, "$1").replace(/\s+/g, "");
-  // CNPJ e cidade; o registro do MAPA em destaque, na mesma linha quando cabe.
-  const info = quebrar([`CNPJ ${c.empresa.cnpj}`, cidadeUf(c.empresa.endereco)].filter(Boolean).join(" · "), r, 8.25, wEmp);
-  const junto = r.widthOfTextAtSize(`${info[info.length - 1]} · MAPA `, 8.25) + b.widthOfTextAtSize(mapa, 8.25) <= wEmp;
-  if (mapa && !junto) info.push("");
-  let ye = T + (hTopo - (nomeLin.length * nome.tam * 1.15 + info.length * 10.5 + 1)) / 2;
+  const xe = xEmp;
+  let ye = meio - hEmp / 2;
   for (const l of nomeLin) {
     txt(l, xe, ye, nome.tam, b, BRANCO);
     ye += nome.tam * 1.15;
@@ -284,10 +304,10 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
     ye += 9.5;
   });
   const rotCom = "Comunicado de tratamento";
-  txt(rotCom, X + L - PAD - r.widthOfTextAtSize(rotCom, 8.25), T + 9, 8.25, r, VERDE_CLARO);
-  txt(numero, X + L - wDir + PAD, T + 22, tamNum, b, BRANCO);
-  arredondado(X + L - PAD - wTag, T + 25, wTag, 15, 7.5, S.fundo);
-  txt(S.nome, X + L - PAD - wTag + 7, T + 28.4, 8.25, b, S.tinta);
+  txt(rotCom, X + L - PAD - r.widthOfTextAtSize(rotCom, 8.25), meio - 18, 8.25, r, VERDE_CLARO);
+  txt(numero, X + L - wDir + PAD, meio - 5, tamNum, b, BRANCO);
+  arredondado(X + L - PAD - wTag, meio - 2, wTag, 15, 7.5, S.fundo);
+  txt(S.nome, X + L - PAD - wTag + 7, meio + 1.4, 8.25, b, S.tinta);
 
   let y = T + hTopo;
   if (hRef) {

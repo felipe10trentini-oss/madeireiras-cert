@@ -527,7 +527,7 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
         const registros: ComunicadoEmitido[] = novos.map((x) => {
           const numero = x.valores.numero!.trim();
           const { base, sufixo } = partirNumero(numero);
-          return { numero, situacao: situacaoDe(numero), valores: { ...x.valores, numero }, referencia: sufixo ? { numero: base, mudancas: [] } : null, emitidoEm: new Date().toISOString() };
+          return { numero, situacao: situacaoDe(numero), valores: { ...x.valores, numero, ...(numeroEhAviso ? { aviso: numero } : {}) }, referencia: sufixo ? { numero: base, mudancas: [] } : null, emitidoEm: new Date().toISOString() };
         });
         for (const [i, r] of registros.entries()) pdfs.push({ nome: nomeDoPdf(r.numero, novos[i].valores.cidade), bytes: await pdfDoComunicado(empresa, modelo, salvo.bytes, r) });
         // Só entrega o PDF depois de o nº estar registrado (dois computadores não emitem o mesmo).
@@ -646,7 +646,7 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
     }
   }
 
-  const campos = modelo ? ROTULOS_COMUNICADO.filter(([c]) => modelo.campos[c]) : [];
+  const campos = modelo ? ROTULOS_COMUNICADO.filter(([c]) => modelo.campos[c] && !(c === "aviso" && ehModeloNovo(valores.numero))) : [];
   const soRegistro = (s: string | null | undefined) => (s ?? "").toUpperCase().match(/BR-?\s*[A-Z]{2}-?\s*\d+/)?.[0].replace(/[^A-Z0-9]/g, "") ?? "";
   const registroDiferente = !!soRegistro(empresa?.regMapa) && !!soRegistro(modelo?.registro) && soRegistro(empresa?.regMapa) !== soRegistro(modelo?.registro);
   const longo = new Set<CampoComunicado>(["tomador", "local", "quantidade", "produto", "observacao"]);

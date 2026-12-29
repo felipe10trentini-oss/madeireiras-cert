@@ -1,7 +1,7 @@
 // Registro dos comunicados de 2027 em diante (o modelo novo do site): cada um fica guardado inteiro, com as
 // alterações e os cancelamentos, e o original nunca some. O mesmo nº não sai duas vezes sem confirmar.
 // Roda no navegador; a API é /api/comunicados/emitidos.
-import { gerarComunicado2027, logoDoModelo, type Situacao, type ValoresComunicado } from "./comunicado2027Pdf";
+import { cabecalhoDe, gerarComunicado2027, logoDoModelo, type Situacao, type ValoresComunicado } from "./comunicado2027Pdf";
 import type { ModeloComunicado } from "./comunicadoModelo";
 import { baixarFontes } from "./declaracaoLgPdf";
 import type { Madeireira } from "./madeireiras";
@@ -53,7 +53,8 @@ export async function pdfDoComunicado(
   c: Pick<ComunicadoEmitido, "valores" | "referencia">
 ): Promise<Uint8Array> {
   const [fontes, logo] = await Promise.all([baixarFontes(), logoDoModelo(bytesModelo, modelo.aba)]);
-  const dados = { razaoSocial: empresa.razaoSocial, cnpj: soDigitos(empresa.cnpj).replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5"), endereco: empresa.endereco, regMapa: empresa.regMapa || modelo.registro, logo };
+  const cnpj = soDigitos(empresa.cnpj).replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+  const dados = { cabecalho: cabecalhoDe(modelo, { ...empresa, cnpj }), regMapa: empresa.regMapa || modelo.registro, logo };
   return gerarComunicado2027({ empresa: dados, valores: c.valores, referencia: c.referencia, emitidoEm: new Date() }, fontes);
 }
 
