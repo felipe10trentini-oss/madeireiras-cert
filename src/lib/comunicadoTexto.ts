@@ -142,7 +142,13 @@ function dataDoTexto(t: string, hoje: Date): string | null {
     const mes = +(m[2] ?? m[5]);
     const a = m[3] ?? m[6];
     if (dia < 1 || dia > 31 || mes < 1 || mes > 12) continue;
-    const ano = a ? (a.length === 2 ? 2000 + +a : +a) : hoje.getFullYear();
+    let ano = a ? (a.length === 2 ? 2000 + +a : +a) : hoje.getFullYear();
+    // Sem o ano, na virada: "04/01" lido em dezembro é do ano que vem; "30/12" lido em janeiro, do que passou.
+    if (!a) {
+      const dias = (new Date(ano, mes - 1, dia).getTime() - hoje.getTime()) / 86400000;
+      if (dias < -183) ano++;
+      else if (dias > 183) ano--;
+    }
     return `${pad2(dia)}/${pad2(mes)}/${ano}`;
   }
   const rel = semAcento(t).toLowerCase();

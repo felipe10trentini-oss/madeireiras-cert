@@ -445,7 +445,8 @@ export function Comunicados({ senha, sair }: { senha: string; sair: () => void }
     }).map((r) => {
       if (numeroEhAviso && r.achados.includes("aviso")) r.valores.numero = r.valores.aviso!;
       else {
-        const doTratamento = r.achados.includes("data") ? +(r.valores.data ?? "").slice(-4) : 0;
+        // A data pode vir do aviso anterior ("04/01 às 8h, 11h e 15h"): vale do mesmo jeito.
+        const doTratamento = +(r.valores.data ?? "").slice(-4);
         const numero = seguinte(anos.includes(doTratamento) ? doTratamento : new Date().getFullYear(), usados);
         usados.push(numero);
         r.valores.numero = numero;
