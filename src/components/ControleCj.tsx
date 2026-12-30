@@ -35,6 +35,7 @@ import { escolherPasta, pastaDoMesMann, pastaLembrada, pastaSuportada, permissao
 import { lerPlanilhaCj } from "@/lib/planilhaCj";
 import { cabecalhoSenha } from "@/lib/senhaEquipe";
 import { soDigitos } from "@/lib/util";
+import { CorrigirCj, type Correcao } from "./CorrigirCj";
 import { RetificarCj } from "./RetificarCj";
 import { SoltarArquivos } from "./SoltarArquivos";
 
@@ -108,6 +109,7 @@ export function ControleCj({ senha, sair, cfg }: { senha: string; sair: () => vo
   const [filtro, setFiltro] = useState({ mes: "", unidade: "", situacao: "", busca: "" });
   const [ver, setVer] = useState(PAGINA);
   const [retificando, setRetificando] = useState<ComunicadoEmitido | null>(null);
+  const [corrigindo, setCorrigindo] = useState<LinhaCj | null>(null);
   const [buscaEmpresa, setBuscaEmpresa] = useState("");
   const [empresasEdit, setEmpresasEdit] = useState<EmpresaCj[] | null>(null);
 
@@ -242,19 +244,19 @@ export function ControleCj({ senha, sair, cfg }: { senha: string; sair: () => vo
   }
 
   /** Grava os PDFs na pasta da empresa (na Mann, a do mês do tratamento); os que não der, baixa. Devolve o que aconteceu. */
-  async function entregar(pdfs: { nome: string; bytes: Uint8Array; data: string }[]): Promise<string> {
+  async function entregar(pdfs: { nome: string; bytes: Uint8Array; data: string }[], liberada = pasta, trocar = false): Promise<string> {
     const salvos: string[] = [];
     let onde = "";
     let existiam = 0;
-    if (pasta?.ok && cadastro) {
+    if (liberada?.ok && cadastro) {
       try {
-        const d = cfg.mann ? null : await ultimoDaPasta(pasta.p, cadastro);
+        const d = cfg.mann ? null : await ultimoDaPasta(liberada.p, cadastro);
         const ondes = new Set<string>();
         for (const p of pdfs) {
-          const doMes = cfg.mann ? await pastaDoMesMann(pasta.p, p.data) : null;
+          const doMes = cfg.mann ? await pastaDoMesMann(liberada.p, p.data) : null;
           const destino = d?.destino ?? doMes?.destino;
           if (!destino) continue;
-          if ((await salvarNaPasta(destino, p.nome, p.bytes)) === "salvo") {
+          if ((await salvarNaPasta(destino, p.nome, p.bytes, trocar)) === "salvo") {
             salvos.push(p.nome);
             ondes.add(d?.caminhoDestino ?? doMes!.caminho);
           } else existiam++;
@@ -346,6 +348,45 @@ export function ControleCj({ senha, sair, cfg }: { senha: string; sair: () => vo
       falhou(e, "Não consegui gerar a retificação.");
     } finally {
       // A linha se atualiza pelo registro (horário, quantidade, material ou cancelado).
+      await api().then(setDados).catch(() => null);
+      setOcupado(null);
+    }
+  }
+
+  /** Refaz, com o mesmo número, um comunicado que não foi peticionado. O registro anterior fica guardado. */
+  async function corrigir(l: LinhaCj, mudou: Correcao) {
+    const nova: LinhaCj = { ...l, ...mudou };
+    const choque = repetido(nova, linhas);
+    if (choque && !window.confirm(`Já há tratamento na ${nova.unidade} em ${nova.data} às ${nova.horario} (${choque.numero || "pendente"}). Corrigir assim mesmo?`)) return;
+    setOcupado("Corrigindo…");
+    let mexeu = false;
+    try {
+      // O navegador pede para liberar a pasta de novo a cada visita: é no clique que dá para pedir.
+      const liberada = pasta && !pasta.ok ? { p: pasta.p, ok: (await permissao(pasta.p, true)) === "granted" } : pasta;
+      setPasta(liberada);
+      const [m, atual] = await Promise.all([lerModelo(), lerEmitido(senha, cfg.cnpj, l.numero)]);
+      // Só os campos corrigidos mudam; o resto fica como saiu.
+      const refeitos = valoresDaLinha(nova, { empresa: l.empresa, nome: "", cnpj: "", endereco: "" }, DURACAO, cfg);
+      const valores = { ...atual.valores };
+      for (const k of Object.keys(mudou) as (keyof Correcao)[]) {
+        const campo = k === "material" ? "produto" : k;
+        valores[campo] = refeitos[campo];
+      }
+      const c: ComunicadoEmitido = { ...atual, valores, emitidoEm: new Date().toISOString() };
+      const pdf = await pdfDoComunicado(m.cadastro, m.modelo, m.bytes, c);
+      await api({ acao: "corrigir", id: l.id, campos: mudou });
+      mexeu = true;
+      await registrarEmitidos(senha, cfg.cnpj, [c], true);
+      mexeu = false;
+      setCorrigindo(null);
+      const onde = await entregar([{ nome: cfg.nomePdf(l.numero, l.local), data: nova.data, bytes: pdf }], liberada, true);
+      const outroMes = cfg.mann && nova.data.slice(3) !== l.data.slice(3);
+      setToast(`Comunicado ${l.numero} corrigido: ${onde}.${/baixado/.test(onde) || outroMes ? " Apague o PDF antigo da pasta." : ""}`);
+    } catch (e) {
+      falhou(e, "Não consegui corrigir o comunicado.");
+      // O registro não mudou: a linha volta a ser como o PDF que está valendo.
+      if (mexeu) await api({ acao: "corrigir", id: l.id, campos: Object.fromEntries(Object.keys(mudou).map((k) => [k, l[k as keyof Correcao]])) }).catch(() => null);
+    } finally {
       await api().then(setDados).catch(() => null);
       setOcupado(null);
     }
@@ -721,8 +762,13 @@ export function ControleCj({ senha, sair, cfg }: { senha: string; sair: () => vo
                           <button type="button" className="btn btn-sm" disabled={!!ocupado} onClick={() => void pdfDeNovo(l)}>
                             PDF
                           </button>
+                          {l.situacao === "comunicado" && !l.retificacao && !l.certificado && (
+                            <button type="button" className="btn btn-sm" title="Ainda não peticionado: refaz com o mesmo número" disabled={!!ocupado} onClick={() => setCorrigindo(l)}>
+                              Corrigir
+                            </button>
+                          )}
                           {l.situacao === "comunicado" && (
-                            <button type="button" className="btn btn-sm" disabled={!!ocupado} onClick={() => void abrirRetificacao(l)}>
+                            <button type="button" className="btn btn-sm" title="Já peticionado: gera a alteração ou o cancelamento" disabled={!!ocupado} onClick={() => void abrirRetificacao(l)}>
                               Retificar
                             </button>
                           )}
@@ -741,7 +787,7 @@ export function ControleCj({ senha, sair, cfg }: { senha: string; sair: () => vo
         </div>
         <div className="actions ver-mais">
           <span className="hint">
-            {Math.min(ver, visiveis.length)} de {visiveis.length}. Para alterar ou cancelar um comunicado que já saiu, clique em Retificar.
+            {Math.min(ver, visiveis.length)} de {visiveis.length}. Saiu errado e não foi peticionado: Corrigir (mesmo número). Já foi peticionado: Retificar.
           </span>
           {visiveis.length > ver && (
             <button type="button" className="btn btn-sm" onClick={() => setVer((v) => v + PAGINA * 3)}>
@@ -811,6 +857,7 @@ export function ControleCj({ senha, sair, cfg }: { senha: string; sair: () => vo
         </div>
       </div>
 
+      {corrigindo && <CorrigirCj key={corrigindo.id} linha={corrigindo} listas={{ unidade: "cj-l-unidades", material: "cj-l-materiais" }} ocupado={!!ocupado} onGerar={(l, mudou) => void corrigir(l, mudou)} onFechar={() => setCorrigindo(null)} />}
       {retificando && <RetificarCj key={retificando.numero} mann={cfg.mann} unidades="cj-l-unidades" atual={retificando} emitidos={dados.emitidos} materiais="cj-l-materiais" ocupado={!!ocupado} onGerar={(c) => void retificar(c)} onFechar={() => setRetificando(null)} />}
 
       {toast && (

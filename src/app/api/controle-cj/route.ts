@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { lerSessao, respostaNaoAutorizado } from "@/lib/auth";
 import { ANO_MODELO_NOVO } from "@/lib/comunicado2027Texto";
-import { anoDaData, CAMPOS_DEPOIS, CAMPOS_PROGRAMACAO, controleDe, erroDaLinha, horarioCj, numerar, semAcento, ultimosUsados, type CampoCj, type EmpresaCj, type EstadoCj, type LinhaCj, type SituacaoCj } from "@/lib/controleCj";
+import { anoDaData, CAMPOS_DEPOIS, CAMPOS_PROGRAMACAO, controleDe, erroDaLinha, horarioCj, numerar, semAcento, ultimosUsados, veiculoDa, type CampoCj, type EmpresaCj, type EstadoCj, type LinhaCj, type SituacaoCj } from "@/lib/controleCj";
 import { comControleCj, descartarRegistros } from "@/lib/controleCjDb";
 
 export const runtime = "nodejs";
@@ -45,7 +45,7 @@ export async function GET(req: Request) {
   }
 }
 
-/** { acao: "lancar" | "editar" | "excluir" | "comunicar" | "desfazer" | "descartar" | "empresas" | "importar", … } */
+/** { acao: "lancar" | "editar" | "excluir" | "comunicar" | "desfazer" | "corrigir" | "descartar" | "empresas" | "importar", … } */
 export async function POST(req: Request) {
   const sessao = lerSessao(req);
   if (!sessao) return respostaNaoAutorizado();
@@ -82,6 +82,22 @@ export async function POST(req: Request) {
           if (l.situacao !== "comunicado" && l.situacao !== "nao_executado") throw new Recusa("Só um tratamento já comunicado pode ser marcado como não executado.");
           l.situacao = situacao;
         }
+      };
+    } else if (b.acao === "corrigir") {
+      // Comunicado que saiu errado e não foi peticionado: muda a linha e mantém o número (o PDF é refeito na tela).
+      const pedidos = (b.campos ?? {}) as Record<string, unknown>;
+      mudar = (e) => {
+        const [l] = linhasDe(e, new Set([txt(b.id, 60)]));
+        if (l.situacao !== "comunicado" || l.retificacao) throw new Recusa(`O ${l.numero} já foi retificado ou cancelado: use Retificar.`);
+        if (l.certificado) throw new Recusa(`O ${l.numero} já tem certificado: não dá para corrigir.`);
+        const novos = Object.fromEntries((["data", "horario", "unidade", "material", "quantidade"] as const).filter((k) => typeof pedidos[k] === "string").map((k) => [k, txt(pedidos[k])])) as Partial<Record<CampoCj, string>>;
+        if (novos.horario) novos.horario = horarioCj(novos.horario) ?? novos.horario;
+        const erro = erroDaLinha({ ...l, ...novos });
+        if (erro) throw new Recusa(`Não corrigi: ${erro}.`);
+        if (novos.data && anoDaData(novos.data) !== anoDaData(l.data)) throw new Recusa("O ano não pode mudar: o número é do ano do tratamento.");
+        if (cfg.mann && novos.quantidade && novos.quantidade !== l.quantidade) l.total = "";
+        if (cfg.mann && novos.unidade && novos.unidade !== l.unidade) l.veiculo = veiculoDa(novos.unidade, e.linhas);
+        Object.assign(l, novos, { por });
       };
     } else if (b.acao === "excluir") {
       mudar = (e) => {
