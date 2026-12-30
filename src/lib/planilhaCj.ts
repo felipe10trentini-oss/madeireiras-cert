@@ -29,7 +29,7 @@ export interface LinhaPlanilhaCj extends LinhaControleCj {
 }
 export interface PlanilhaCj {
   linhas: LinhaPlanilhaCj[];
-  empresas: { empresa: string; nome: string; cnpj: string; endereco: string }[];
+  empresas: { empresa: string; nome: string; cnpj: string; endereco: string; email: string; telefone: string }[];
 }
 
 const desescapar = (s: string) =>
@@ -147,8 +147,8 @@ export async function lerPlanilhaCj(bytes: ArrayBuffer | Uint8Array): Promise<Pl
     if (iD >= 0) {
       const cd = ls[iD].cel;
       const c = (re: RegExp) => +(Object.entries(cd).find(([, t]) => re.test(semAcento(t)))?.[0] ?? 0);
-      const [cE, cN, cC, cEnd] = [c(/^empresa$/), c(/^nome$/), c(/^cnpj$/), c(/^endereco$/)];
-      for (const l of ls.slice(iD + 1)) if (l.cel[cE]) dados.set(semAcento(l.cel[cE]), { empresa: l.cel[cE], nome: l.cel[cN] ?? "", cnpj: l.cel[cC] ?? "", endereco: l.cel[cEnd] ?? "" });
+      const [cE, cN, cC, cEnd, cM, cT] = [c(/^empresa$/), c(/^nome$/), c(/^cnpj$/), c(/^endereco$/), c(/^e-?mail$/), c(/^telefone$/)];
+      for (const l of ls.slice(iD + 1)) if (l.cel[cE]) dados.set(semAcento(l.cel[cE]), { empresa: l.cel[cE], nome: l.cel[cN] ?? "", cnpj: l.cel[cC] ?? "", endereco: l.cel[cEnd] ?? "", email: l.cel[cM] ?? "", telefone: l.cel[cT] ?? "" });
     }
   }
 

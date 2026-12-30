@@ -17,7 +17,7 @@ const campos = (o: Record<string, unknown>) => Object.fromEntries(TODOS.map((k) 
 const lista = (v: unknown, max: number) => (Array.isArray(v) ? (v.slice(0, max) as Record<string, unknown>[]) : []);
 
 function empresasDe(v: unknown): EmpresaCj[] {
-  const out = lista(v, 200).map((e) => ({ empresa: txt(e?.empresa, 80), nome: txt(e?.nome), cnpj: txt(e?.cnpj, 20), endereco: txt(e?.endereco, 300) })).filter((e) => e.empresa);
+  const out = lista(v, 200).map((e) => ({ empresa: txt(e?.empresa, 80), nome: txt(e?.nome), cnpj: txt(e?.cnpj, 20), endereco: txt(e?.endereco, 300), email: txt(e?.email, 120), telefone: txt(e?.telefone, 40) })).filter((e) => e.empresa);
   if (new Set(out.map((e) => semAcento(e.empresa))).size !== out.length) throw new Recusa("Há duas empresas com o mesmo nome curto.");
   return out;
 }
@@ -64,7 +64,7 @@ export async function POST(req: Request) {
         const [l] = linhasDe(e, new Set([txt(b.id, 60)]));
         const novos = Object.fromEntries(TODOS.filter((k) => typeof pedidos[k] === "string").map((k) => [k, txt(pedidos[k])])) as Partial<Record<CampoCj, string>>;
         if (novos.horario) novos.horario = horarioCj(novos.horario) ?? novos.horario;
-        if (l.situacao !== "pendente" && CAMPOS_PROGRAMACAO.some((k) => novos[k] != null && novos[k] !== l[k])) throw new Recusa(`O comunicado ${l.numero} já saiu: faça a alteração na aba Comunicados, que a linha se atualiza.`);
+        if (l.situacao !== "pendente" && CAMPOS_PROGRAMACAO.some((k) => novos[k] != null && novos[k] !== l[k])) throw new Recusa(`O comunicado ${l.numero} já saiu: use Retificar na linha dele.`);
         Object.assign(l, novos, { por });
         if (l.situacao === "pendente") {
           const erro = erroDaLinha(l);
@@ -77,7 +77,7 @@ export async function POST(req: Request) {
       };
     } else if (b.acao === "excluir") {
       mudar = (e) => {
-        if (linhasDe(e, ids).some((l) => l.situacao !== "pendente")) throw new Recusa("O comunicado já saiu: cancele na aba Comunicados.");
+        if (linhasDe(e, ids).some((l) => l.situacao !== "pendente")) throw new Recusa("O comunicado já saiu: use Retificar na linha dele.");
         e.linhas = e.linhas.filter((l) => !ids.has(l.id));
       };
     } else if (b.acao === "comunicar") {

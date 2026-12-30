@@ -34,6 +34,7 @@ import { escolherPasta, pastaLembrada, pastaSuportada, permissao, salvarNaPasta,
 import { lerPlanilhaCj } from "@/lib/planilhaCj";
 import { cabecalhoSenha } from "@/lib/senhaEquipe";
 import { soDigitos } from "@/lib/util";
+import { RetificarCj } from "./RetificarCj";
 import { SoltarArquivos } from "./SoltarArquivos";
 
 const DURACAO = "32 min";
@@ -105,6 +106,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
   const [fora, setFora] = useState<Set<string>>(new Set()); // pendentes desmarcados
   const [filtro, setFiltro] = useState({ mes: "", unidade: "", situacao: "", busca: "" });
   const [ver, setVer] = useState(PAGINA);
+  const [retificando, setRetificando] = useState<ComunicadoEmitido | null>(null);
   const [empresasEdit, setEmpresasEdit] = useState<EmpresaCj[] | null>(null);
 
   const api = useCallback(
@@ -302,6 +304,37 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
     } catch (e) {
       falhou(e, "Não consegui gerar o PDF.");
     } finally {
+      setOcupado(null);
+    }
+  }
+
+  /** Abre a alteração/cancelamento com o comunicado como está valendo. */
+  async function abrirRetificacao(l: LinhaCj) {
+    setOcupado("Abrindo o comunicado…");
+    try {
+      setRetificando(await lerEmitido(senha, CNPJ_CJ, l.retificacao ? `${l.numero}-${l.retificacao}` : l.numero));
+    } catch (e) {
+      falhou(e, "Não consegui abrir o comunicado.");
+    } finally {
+      setOcupado(null);
+    }
+  }
+
+  async function retificar(c: ComunicadoEmitido) {
+    setOcupado("Gerando a retificação…");
+    try {
+      const m = await lerModelo();
+      const pdf = await pdfDoComunicado(m.cadastro, m.modelo, m.bytes, c);
+      const { repetidos } = await registrarEmitidos(senha, CNPJ_CJ, [c]);
+      if (repetidos.length) throw new Error(`O ${c.numero} já foi feito em outro computador: confira a lista atualizada.`);
+      setRetificando(null);
+      setToast(`Comunicado ${c.numero}: ${await entregar([{ nome: nomePdfCj(c.numero, c.valores.cidade ?? ""), bytes: pdf }])}.`);
+    } catch (e) {
+      setRetificando(null);
+      falhou(e, "Não consegui gerar a retificação.");
+    } finally {
+      // A linha se atualiza pelo registro (horário, quantidade, material ou cancelado).
+      await api().then(setDados).catch(() => null);
       setOcupado(null);
     }
   }
@@ -608,7 +641,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
             <label htmlFor="cj-f-busca">Buscar</label>
             <input id="cj-f-busca" type="text" placeholder="aviso, certificado, ciclo…" value={filtro.busca} onChange={(e) => mudarFiltro({ busca: e.target.value })} />
           </div>
-          <button type="button" className="btn" onClick={() => void excelDoControle({ linhas: [...doSite].sort(porTempo), empresas }).then((b) => baixar(b, "Controle CJ Tedeski.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")).catch((e) => falhou(e, "Não consegui gerar o Excel."))}>
+          <button type="button" className="btn" onClick={() => void excelDoControle({ linhas: doSite, empresas }).then((b) => baixar(b, "Controle CJ Tedeski.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")).catch((e) => falhou(e, "Não consegui gerar o Excel."))}>
             Baixar em Excel
           </button>
         </div>
@@ -658,10 +691,15 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
                       <td key={k} style={{ whiteSpace: "normal" }}><Celula valor={l[k]} rotulo={`${k} do ${l.numero}`} largura={w} lista={k === "operador" ? "cj-l-operadores" : undefined} onGravar={(v) => gravarCampo(l, k, v)} /></td>
                     ))}
                     <td>
-                      <span style={{ display: "inline-flex", gap: 6 }}>
+                      <span style={{ display: "flex", flexWrap: "wrap", gap: 5, width: 136 }}>
                           <button type="button" className="btn btn-sm" disabled={!!ocupado} onClick={() => void pdfDeNovo(l)}>
                             PDF
                           </button>
+                          {l.situacao === "comunicado" && (
+                            <button type="button" className="btn btn-sm" disabled={!!ocupado} onClick={() => void abrirRetificacao(l)}>
+                              Retificar
+                            </button>
+                          )}
                           {l.situacao !== "cancelado" && (
                             <button type="button" className="btn btn-sm" disabled={!!ocupado} onClick={() => void mandar({ acao: "editar", id: l.id, situacao: l.situacao === "nao_executado" ? "comunicado" : "nao_executado" })}>
                               {l.situacao === "nao_executado" ? "Executado" : "Não exec."}
@@ -677,7 +715,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
         </div>
         <div className="actions ver-mais">
           <span className="hint">
-            {Math.min(ver, visiveis.length)} de {visiveis.length}. Para alterar ou cancelar um comunicado que já saiu, use a aba Comunicados: a linha daqui se atualiza.
+            {Math.min(ver, visiveis.length)} de {visiveis.length}. Para alterar ou cancelar um comunicado que já saiu, clique em Retificar.
           </span>
           {visiveis.length > ver && (
             <button type="button" className="btn btn-sm" onClick={() => setVer((v) => v + PAGINA * 3)}>
@@ -696,7 +734,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
           <table className="dados compacta">
             <thead>
               <tr>
-                {["Nome curto", "Razão social", "CNPJ", "Endereço do tratamento"].map((t) => (
+                {["Nome curto", "Razão social", "CNPJ", "Endereço do tratamento", "E-mail", "Telefone"].map((t) => (
                   <th key={t}>{t}</th>
                 ))}
               </tr>
@@ -704,11 +742,11 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
             <tbody>
               {(empresasEdit ?? empresas).map((e, i) => (
                 <tr key={i}>
-                  {(["empresa", "nome", "cnpj", "endereco"] as const).map((k) => (
+                  {(["empresa", "nome", "cnpj", "endereco", "email", "telefone"] as const).map((k) => (
                     <td key={k} style={{ whiteSpace: "normal" }}>
                       {/* O nome curto liga a empresa aos tratamentos: só dá para escrever nas novas. */}
                       {empresasEdit && (k !== "empresa" || i >= empresas.length) ? (
-                        <input type="text" aria-label={k} value={e[k]} onChange={(ev) => setEmpresasEdit((es) => es!.map((x, n) => (n === i ? { ...x, [k]: ev.target.value } : x)))} />
+                        <input type="text" aria-label={k} value={e[k] ?? ""} onChange={(ev) => setEmpresasEdit((es) => es!.map((x, n) => (n === i ? { ...x, [k]: ev.target.value } : x)))} />
                       ) : (
                         e[k]
                       )}
@@ -722,7 +760,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
         <div className="actions" style={{ marginTop: 12 }}>
           {empresasEdit ? (
             <>
-              <button type="button" className="btn" onClick={() => setEmpresasEdit((es) => [...es!, { empresa: "", nome: "", cnpj: "", endereco: "" }])}>
+              <button type="button" className="btn" onClick={() => setEmpresasEdit((es) => [...es!, { empresa: "", nome: "", cnpj: "", endereco: "", email: "", telefone: "" }])}>
                 + Empresa
               </button>
               <button type="button" className="btn primary" disabled={!!ocupado} onClick={() => void mandar({ acao: "empresas", empresas: empresasEdit }, "Empresas gravadas.").then((r) => r && setEmpresasEdit(null))}>
@@ -739,6 +777,8 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
           )}
         </div>
       </div>
+
+      {retificando && <RetificarCj key={retificando.numero} atual={retificando} emitidos={dados.emitidos} materiais="cj-l-materiais" ocupado={!!ocupado} onGerar={(c) => void retificar(c)} onFechar={() => setRetificando(null)} />}
 
       {toast && (
         <div id="toast-host" role="status">

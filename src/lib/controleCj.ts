@@ -36,6 +36,8 @@ export interface EmpresaCj {
   nome: string; // razão social
   cnpj: string;
   endereco: string;
+  email?: string;
+  telefone?: string;
 }
 
 export interface EstadoCj {
