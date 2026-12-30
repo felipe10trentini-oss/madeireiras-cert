@@ -18,6 +18,20 @@ export interface LinhaControleCj {
   endereco: string;
 }
 
+/** Toda linha da aba CONTROLE, com o que é preenchido depois do tratamento. */
+export interface LinhaPlanilhaCj extends LinhaControleCj {
+  vermelha: boolean;
+  operador: string;
+  ciclo: string;
+  certificado: string;
+  serie: string;
+  nfe: string;
+}
+export interface PlanilhaCj {
+  linhas: LinhaPlanilhaCj[];
+  empresas: { empresa: string; nome: string; cnpj: string; endereco: string }[];
+}
+
 const desescapar = (s: string) =>
   s
     .replace(/&lt;/g, "<")
@@ -57,6 +71,12 @@ function horaDe(v: string): string {
  * controle da CJ.
  */
 export async function pendentesDaPlanilhaCj(bytes: ArrayBuffer | Uint8Array): Promise<LinhaControleCj[] | null> {
+  const p = await lerPlanilhaCj(bytes);
+  return p && p.linhas.filter((l) => l.vermelha && /^\d{1,5}\/\d{2,4}/.test(l.aviso));
+}
+
+/** A aba CONTROLE inteira e as empresas da aba DADOS, ou null se não é a planilha da CJ. */
+export async function lerPlanilhaCj(bytes: ArrayBuffer | Uint8Array): Promise<PlanilhaCj | null> {
   const zip = await JSZip.loadAsync(bytes);
   const wb = (await zip.file("xl/workbook.xml")?.async("string")) ?? "";
   const rels = (await zip.file("xl/_rels/workbook.xml.rels")?.async("string")) ?? "";
@@ -111,10 +131,15 @@ export async function pendentesDaPlanilhaCj(bytes: ArrayBuffer | Uint8Array): Pr
     material: col(/^material/),
     qtd: col(/^quant/),
     unidade: col(/^unidade$/),
+    operador: col(/^operador$/),
+    ciclo: col(/^ciclo$/),
+    certificado: col(/^cert/),
+    serie: col(/serie$/),
+    nfe: col(/^nf-?e?$/),
   };
 
   // DADOS: Empresa -> Nome, CNPJ, Endereço.
-  const dados = new Map<string, { nome: string; cnpj: string; endereco: string }>();
+  const dados = new Map<string, PlanilhaCj["empresas"][number]>();
   const cDados = caminho(/^dados$/i);
   if (cDados) {
     const ls = await linhasDa(cDados);
@@ -123,18 +148,24 @@ export async function pendentesDaPlanilhaCj(bytes: ArrayBuffer | Uint8Array): Pr
       const cd = ls[iD].cel;
       const c = (re: RegExp) => +(Object.entries(cd).find(([, t]) => re.test(semAcento(t)))?.[0] ?? 0);
       const [cE, cN, cC, cEnd] = [c(/^empresa$/), c(/^nome$/), c(/^cnpj$/), c(/^endereco$/)];
-      for (const l of ls.slice(iD + 1)) if (l.cel[cE]) dados.set(semAcento(l.cel[cE]), { nome: l.cel[cN] ?? "", cnpj: l.cel[cC] ?? "", endereco: l.cel[cEnd] ?? "" });
+      for (const l of ls.slice(iD + 1)) if (l.cel[cE]) dados.set(semAcento(l.cel[cE]), { empresa: l.cel[cE], nome: l.cel[cN] ?? "", cnpj: l.cel[cC] ?? "", endereco: l.cel[cEnd] ?? "" });
     }
   }
 
-  const out: LinhaControleCj[] = [];
+  const linhas: LinhaPlanilhaCj[] = [];
   for (const l of controle.slice(iCab + 1)) {
     const aviso = l.cel[k.aviso] ?? "";
-    if (!l.vermelha || !/^\d{1,5}\/\d{2,4}/.test(aviso)) continue;
+    if (!/\d/.test(aviso)) continue;
     const empresa = l.cel[k.empresa] ?? "";
     const d = dados.get(semAcento(empresa));
-    out.push({
+    linhas.push({
       aviso,
+      vermelha: l.vermelha,
+      operador: l.cel[k.operador] ?? "",
+      ciclo: l.cel[k.ciclo] ?? "",
+      certificado: l.cel[k.certificado] ?? "",
+      serie: l.cel[k.serie] ?? "",
+      nfe: l.cel[k.nfe] ?? "",
       data: dataDe(l.cel[k.data] ?? ""),
       horario: horaDe(l.cel[k.hora] ?? ""),
       empresa,
@@ -147,5 +178,5 @@ export async function pendentesDaPlanilhaCj(bytes: ArrayBuffer | Uint8Array): Pr
       endereco: d?.endereco ?? "",
     });
   }
-  return out;
+  return { linhas, empresas: [...dados.values()] };
 }

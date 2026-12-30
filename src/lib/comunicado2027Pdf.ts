@@ -7,7 +7,7 @@ import JSZip from "jszip";
 import { clip, closePath, degrees, endPath, lineTo, moveTo, PDFDocument, popGraphicsState, pushGraphicsState, rgb, type PDFFont, type PDFImage, type RGB } from "pdf-lib";
 import type { CampoComunicado, ModeloComunicado } from "./comunicadoModelo";
 import { partirNumero } from "./comunicadoRetificacao";
-import { QUADROS_2027, type Quadro2027 } from "./comunicado2027Texto";
+import { QUADROS_2027, ROTULO_CAMARA, type Quadro2027 } from "./comunicado2027Texto";
 import type { Cor } from "./corComunicado";
 import type { FontesPdf } from "./declaracaoLgPdf";
 
@@ -328,7 +328,7 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
     let x = gx;
     for (const cel of l.cels) {
       const w = larguraDe(cel.n);
-      txt(QUADROS_2027[cel.k][0], x + 6, y + 4, ROT, r, CINZA);
+      txt(cel.k === "unidade" && /^C[AÂ]M[AE]RA\b/i.test(v("unidade")) ? ROTULO_CAMARA : QUADROS_2027[cel.k][0], x + 6, y + 4, ROT, r, CINZA);
       cel.linhas.forEach((t, i) => txt(t, x + 6, y + 4 + ROT + 3 + i * 12, VAL, b, TINTA));
       x += w;
       risco(x, y, x, y + l.h);

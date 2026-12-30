@@ -235,6 +235,10 @@ table.dados thead th {
   padding: 10px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; background: var(--surface);
 }
 table.dados tbody td { padding: 9px 12px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+table.dados.compacta { font-size: 12.5px; }
+table.dados.compacta thead th, table.dados.compacta tbody td { padding: 7px 7px; }
+table.dados.compacta input, table.dados.compacta .btn-sm { font-size: 12.5px; }
+.form-grid input[type="date"] { width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 13.5px; }
 table.dados tbody tr:last-child td { border-bottom: none; }
 table.dados tbody tr:hover { background: var(--surface-2); }
 .empty-row { text-align: center; color: var(--text-muted); padding: 26px !important; }

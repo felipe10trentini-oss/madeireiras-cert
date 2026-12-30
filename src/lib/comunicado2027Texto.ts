@@ -30,6 +30,8 @@ export const QUADROS_2027 = {
   duracao: ["Duração", "Duração do tratamento"],
   temperatura: ["Temperatura", "Temperatura"],
 } as const;
+/** O quadro da unidade na CJ, que também tem câmara fixa ("CAMERA FIXA SALTO"). */
+export const ROTULO_CAMARA = "Unidade de tratamento";
 export type Quadro2027 = keyof typeof QUADROS_2027;
 
 const VAZIO = /^[-–—]?$/;
@@ -46,7 +48,7 @@ export function textoDo2027(texto: string): string | null {
   for (const l of linhas) {
     if (/^Emitido em \d/.test(l) || /^-- \d+ of/.test(l)) break;
     numero ||= l.match(/^(\d{1,5}\/\d{4}(?:-[A-Z]{1,4}\d*)?)\b/)?.[1] ?? "";
-    const q = quadros.find(([k, [r]]) => r === l && !v[k]);
+    const q = quadros.find(([k, [r]]) => (r === l || (k === "unidade" && l === ROTULO_CAMARA)) && !v[k]);
     if (q) v[(atual = q[0])] = [];
     else if (/^Obs\.:/.test(l)) {
       obs = [l.replace(/^Obs\.:\s*/, "")];
