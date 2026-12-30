@@ -758,26 +758,33 @@ export function ControleCj({ senha, sair, cfg }: { senha: string; sair: () => vo
                       <td key={k} style={{ whiteSpace: "normal" }}><Celula valor={(k === "declaracao" ? l.declaracao || totalDa(l) : l[k]) ?? ""} rotulo={`${k} do ${l.numero}`} largura={w} lista={k === "operador" ? "cj-l-operadores" : undefined} onGravar={(v) => gravarCampo(l, k, v)} /></td>
                     ))}
                     <td>
-                      <span style={{ display: "flex", flexWrap: "wrap", gap: 5, width: cfg.mann ? 78 : 136 }}>
-                          <button type="button" className="btn btn-sm" disabled={!!ocupado} onClick={() => void pdfDeNovo(l)}>
-                            PDF
-                          </button>
-                          {l.situacao === "comunicado" && !l.retificacao && !l.certificado && (
-                            <button type="button" className="btn btn-sm" title="Ainda não peticionado: refaz com o mesmo número" disabled={!!ocupado} onClick={() => setCorrigindo(l)}>
-                              Corrigir
-                            </button>
-                          )}
-                          {l.situacao === "comunicado" && (
-                            <button type="button" className="btn btn-sm" title="Já peticionado: gera a alteração ou o cancelamento" disabled={!!ocupado} onClick={() => void abrirRetificacao(l)}>
-                              Retificar
-                            </button>
-                          )}
-                          {l.situacao !== "cancelado" && (
-                            <button type="button" className="btn btn-sm" disabled={!!ocupado} onClick={() => void mandar({ acao: "editar", id: l.id, situacao: l.situacao === "nao_executado" ? "comunicado" : "nao_executado" })}>
-                              {l.situacao === "nao_executado" ? "Executado" : "Não exec."}
-                            </button>
-                          )}
-                        </span>
+                      <span style={{ display: "flex", gap: 5, flexDirection: cfg.mann ? "column" : "row", width: cfg.mann ? 82 : undefined }}>
+                        <button type="button" className="btn btn-sm" disabled={!!ocupado} onClick={() => void pdfDeNovo(l)}>
+                          PDF
+                        </button>
+                        {l.situacao !== "cancelado" && (
+                          <select
+                            className="btn btn-sm"
+                            aria-label={`Alterar o ${l.numero}`}
+                            style={{ width: 82, paddingRight: 4 }}
+                            value=""
+                            disabled={!!ocupado}
+                            onChange={(e) => {
+                              const acao = e.target.value;
+                              if (acao === "corrigir") setCorrigindo(l);
+                              else if (acao === "retificar") void abrirRetificacao(l);
+                              else if (acao) void mandar({ acao: "editar", id: l.id, situacao: acao });
+                            }}
+                          >
+                            <option value="" hidden>
+                              Alterar
+                            </option>
+                            {l.situacao === "comunicado" && !l.retificacao && !l.certificado && <option value="corrigir">Corrigir (ainda não peticionado)</option>}
+                            {l.situacao === "comunicado" && <option value="retificar">Retificar ou cancelar (já peticionado)</option>}
+                            {l.situacao === "nao_executado" ? <option value="comunicado">Voltar para executado</option> : <option value="nao_executado">Marcar como não executado</option>}
+                          </select>
+                        )}
+                      </span>
                     </td>
                   </tr>
                 );
@@ -787,7 +794,7 @@ export function ControleCj({ senha, sair, cfg }: { senha: string; sair: () => vo
         </div>
         <div className="actions ver-mais">
           <span className="hint">
-            {Math.min(ver, visiveis.length)} de {visiveis.length}. Saiu errado e não foi peticionado: Corrigir (mesmo número). Já foi peticionado: Retificar.
+            {Math.min(ver, visiveis.length)} de {visiveis.length}. Para corrigir, retificar, cancelar ou marcar como não executado, use Alterar na linha.
           </span>
           {visiveis.length > ver && (
             <button type="button" className="btn btn-sm" onClick={() => setVer((v) => v + PAGINA * 3)}>
