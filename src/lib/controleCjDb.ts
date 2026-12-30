@@ -51,16 +51,23 @@ const lerRegistro = (numero: string) => {
   const m = numero.match(/^(\d+)\/(\d{4})(-\w+)?$/)!;
   return baixarJson<{ valores?: Record<string, string>; emitidoEm?: string }>(`${CNPJ_CJ}/comunicados/${m[2]}/${m[1].padStart(5, "0")}${m[3] ?? ""}.json`);
 };
-/** Tira o comunicado do registro (o nº volta a ficar livre); uma cópia fica em "…/anteriores/". */
-export async function descartarRegistro(numero: string): Promise<void> {
-  const [n, ano] = numero.split("/");
-  const dir = `${CNPJ_CJ}/comunicados/${ano}`;
-  const arq = n.padStart(5, "0");
-  const guardado = await baixarJson<object>(`${dir}/${arq}.json`);
-  const g = await pasta().upload(`${dir}/anteriores/${arq}_${Date.now()}.json`, Buffer.from(JSON.stringify(guardado)), { contentType: "application/json" });
-  if (g.error) throw g.error;
-  const r = await pasta().remove([`${dir}/${arq}.json`]);
+/**
+ * Tira do registro o comunicado e as alterações e cancelamentos dele ("001/2027", "001/2027-C"): o nº volta a
+ * ficar livre. Uma cópia de cada um fica em "…/anteriores/".
+ */
+export async function descartarRegistros(numeros: string[]): Promise<void> {
+  const arquivos = numeros.map((x) => {
+    const m = x.match(/^(\d+)\/(\d{4})(-\w+)?$/)!;
+    return { x, dir: `${CNPJ_CJ}/comunicados/${m[2]}`, arq: `${m[1].padStart(5, "0")}${m[3] ?? ""}` };
+  });
+  for (const { x, dir, arq } of arquivos) {
+    const g = await pasta().upload(`${dir}/anteriores/${arq}_${Date.now()}.json`, Buffer.from(JSON.stringify(await lerRegistro(x))), { contentType: "application/json" });
+    if (g.error) throw g.error;
+  }
+  const r = await pasta().remove(arquivos.map((a) => `${a.dir}/${a.arq}.json`));
   if (r.error) throw r.error;
+  const sobrou = (await lerEmitidos()).filter((n) => numeros.includes(n));
+  if (sobrou.length) throw new Error(`O registro não foi apagado: ${sobrou.join(", ")}`);
 }
 const ehCancelamento = (sufixo: string) => /^A?C\d*$/.test(sufixo);
 

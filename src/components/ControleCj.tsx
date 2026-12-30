@@ -1,10 +1,11 @@
 "use client";
 
 // Controle de tratamentos da CJ Tedeski: lança a programação do dia uma vez, gera os comunicados dela e
-// acompanha até o certificado. De 2027 em diante; os de 2026 vêm da planilha, só para consulta.
+// acompanha até o certificado. De 2027 em diante; os de 2026 ficam na planilha e aqui só servem para sugerir o
+// preenchimento (não aparecem na tela nem no Excel).
 import JSZip from "jszip";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ANO_MODELO_NOVO, anoDoNumero } from "@/lib/comunicado2027Texto";
+import { ANO_MODELO_NOVO } from "@/lib/comunicado2027Texto";
 import { lerModeloComunicado } from "@/lib/comunicadoModelo";
 import { lerEmitido, pdfDoComunicado, registrarEmitidos, type ComunicadoEmitido } from "@/lib/comunicadosEmitidos";
 import {
@@ -16,10 +17,10 @@ import {
   nomePdfCj,
   numerar,
   pendentesEmOrdem,
-  podeDescartar,
   porTempo,
   repetido,
   semAcento,
+  ultimosUsados,
   valoresDaLinha,
   type CampoCj,
   type EmpresaCj,
@@ -157,6 +158,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
   const pendentes = useMemo(() => pendentesEmOrdem(linhas), [linhas]);
   const escolhidos = pendentes.filter((l) => !fora.has(l.id));
   const previstos = numerar(linhas, dados?.emitidos ?? [], new Set(escolhidos.map((l) => l.id)));
+  const usados = ultimosUsados(linhas, dados?.emitidos ?? []);
   const opcoes = useMemo(
     () => ({ unidades: distintos(linhas.map((l) => l.unidade)), operadores: distintos(linhas.map((l) => l.operador)), materiais: distintos(linhas.map((l) => l.material)), locais: distintos(linhas.map((l) => l.local)) }),
     [linhas]
@@ -318,7 +320,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
         const situacao: SituacaoCj = /cancel/i.test(texto) || /-C$/i.test(l.aviso) ? "cancelado" : texto ? "nao_executado" : "comunicado";
         return { numero: l.aviso, data: l.data, horario: horarioCj(l.horario) ?? l.horario, empresa: l.empresa, local: l.local, material: l.material, quantidade: l.quantidade, operador: l.operador, unidade: l.unidade, ciclo: l.ciclo, certificado: l.certificado, serie: l.serie, nfe: l.nfe, situacao };
       });
-      await mandar({ acao: "importar", linhas: mandadas, empresas: p.empresas }, `${mandadas.length} tratamentos de 2026 importados.${resto ? ` ${resto} linha(s) de 2027 ou sem data não entraram: lance aqui.` : ""}`);
+      await mandar({ acao: "importar", linhas: mandadas, empresas: p.empresas }, `Empresas e sugestões de preenchimento trazidas da planilha.${resto ? ` ${resto} linha(s) de 2027 ou sem data não entraram: lance aqui.` : ""}`);
     } catch (e) {
       falhou(e, "Não consegui ler a planilha.");
     } finally {
@@ -329,20 +331,20 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
   const gravarCampo = (l: LinhaCj, k: CampoCj, v: string) => void mandar({ acao: "editar", id: l.id, campos: { [k]: v } });
 
   // ——— Lista ———
-  const meses = useMemo(() => [...new Set(linhas.map((l) => brParaIso(l.data).slice(0, 7)))].filter(Boolean).sort().reverse(), [linhas]);
+  const doSite = useMemo(() => linhas.filter((l) => anoDaData(l.data) >= ANO_MODELO_NOVO), [linhas]);
+  const meses = useMemo(() => [...new Set(doSite.map((l) => brParaIso(l.data).slice(0, 7)))].filter(Boolean).sort().reverse(), [doSite]);
   const visiveis = useMemo(() => {
     const q = semAcento(filtro.busca);
-    return linhas
+    return doSite
       .filter((l) => l.situacao !== "pendente")
       .filter((l) => (!filtro.mes || brParaIso(l.data).startsWith(filtro.mes)) && (!filtro.unidade || l.unidade === filtro.unidade) && (!filtro.situacao || situacaoDa(l) === filtro.situacao))
       .filter((l) => !q || semAcento([l.numero, l.data, l.empresa, l.local, l.material, l.operador, l.ciclo, l.certificado, l.nfe].join(" ")).includes(q))
       .sort((a, b) => brParaIso(b.data).localeCompare(brParaIso(a.data)) || b.numero.localeCompare(a.numero, "pt-BR", { numeric: true }));
-  }, [linhas, filtro]);
+  }, [doSite, filtro]);
   const mudarFiltro = (m: Partial<typeof filtro>) => {
     setFiltro((f) => ({ ...f, ...m }));
     setVer(PAGINA);
   };
-  const temHistorico = linhas.some((l) => anoDaData(l.data) < ANO_MODELO_NOVO);
 
   if (!dados) return <div className="view">{erro ? <div className="alert-box critical" role="alert"><h4>Não foi possível continuar</h4><ul><li>{erro}</li></ul></div> : <p className="hint">Carregando o controle…</p>}</div>;
 
@@ -361,8 +363,8 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
   );
   const importacao = (
     <SoltarArquivos
-      titulo={ocupado ?? (temHistorico ? "Atualizar o histórico de 2026" : "Arraste a “Controle_Tratamentos_CJ.xlsx” para trazer o histórico de 2026")}
-      dica={<>Lê as abas CONTROLE e DADOS. {temHistorico ? "Troca o histórico de 2026 pelo da planilha; o que foi lançado aqui não muda." : "Com ela, o site já preenche unidade, material, operador e horários."}</>}
+      titulo={ocupado ?? "Arraste a “Controle_Tratamentos_CJ.xlsx” para trazer as empresas"}
+      dica={<>Só na primeira vez: traz nome, CNPJ e endereço das empresas, e o site passa a sugerir unidade, material e operador. Os tratamentos de 2026 não aparecem aqui.</>}
       accept=".xlsx"
       ocupado={!!ocupado}
       onArquivos={(fs) => void importar(fs)}
@@ -376,7 +378,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
       {listaDe("cj-l-materiais", opcoes.materiais)}
       {listaDe("cj-l-locais", opcoes.locais)}
 
-      {!temHistorico && importacao}
+      {!empresas.length && importacao}
 
       <div className="section-title">
         <h2>1. Lançar a programação</h2>
@@ -477,6 +479,27 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
         <h2>2. Gerar os comunicados</h2>
         <p>{pendentes.length ? `${pendentes.length} pendente(s)` : "Nenhum pendente"}</p>
       </div>
+      {usados.map(({ numero, variantes, linha }) => (
+        <div className="actions" key={numero} style={{ marginBottom: 10 }}>
+          <span className="hint" style={{ fontSize: 13, margin: 0 }}>
+            Último número usado: <b className="mono">{variantes.length ? variantes.join(", ") : numero}</b>
+            {linha ? ` (${linha.empresa}, ${linha.data} ${linha.horario})` : ""}
+          </span>
+          {!linha?.certificado && (
+            <button
+              type="button"
+              className="btn btn-sm danger"
+              disabled={!!ocupado}
+              onClick={() =>
+                window.confirm(`Descartar o ${variantes.length ? variantes.join(", ") : numero}? O número volta a ficar livre. Só faça isso se NADA dele foi enviado ao SEI.`) &&
+                void mandar({ acao: "descartar", numero }, `${numero} descartado: o número está livre. Se o PDF ficou na pasta, apague-o.`)
+              }
+            >
+              Descartar {numero}
+            </button>
+          )}
+        </div>
+      ))}
       {pendentes.length > 0 && (
         <div className="card" style={{ marginBottom: 14 }}>
           <div className="table-wrap">
@@ -585,7 +608,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
             <label htmlFor="cj-f-busca">Buscar</label>
             <input id="cj-f-busca" type="text" placeholder="aviso, certificado, ciclo…" value={filtro.busca} onChange={(e) => mudarFiltro({ busca: e.target.value })} />
           </div>
-          <button type="button" className="btn" onClick={() => void excelDoControle({ linhas: [...linhas].sort(porTempo), empresas }).then((b) => baixar(b, "Controle CJ Tedeski.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")).catch((e) => falhou(e, "Não consegui gerar o Excel."))}>
+          <button type="button" className="btn" onClick={() => void excelDoControle({ linhas: [...doSite].sort(porTempo), empresas }).then((b) => baixar(b, "Controle CJ Tedeski.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")).catch((e) => falhou(e, "Não consegui gerar o Excel."))}>
             Baixar em Excel
           </button>
         </div>
@@ -602,13 +625,12 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
               {!visiveis.length && (
                 <tr>
                   <td className="empty-row" colSpan={12}>
-                    Nada com esse filtro.
+                    {doSite.length ? "Nada com esse filtro." : "Nenhum comunicado de 2027 ainda."}
                   </td>
                 </tr>
               )}
               {visiveis.slice(0, ver).map((l) => {
                 const s = SITUACOES.find((x) => x.id === situacaoDa(l))!;
-                const doSite = (anoDoNumero(l.numero) ?? 0) >= ANO_MODELO_NOVO;
                 return (
                   <tr key={l.id}>
                     <td className="mono">
@@ -633,31 +655,19 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
                         ["nfe", 56],
                       ] as const
                     ).map(([k, w]) => (
-                      <td key={k} style={{ whiteSpace: "normal" }}>{doSite ? <Celula valor={l[k]} rotulo={`${k} do ${l.numero}`} largura={w} lista={k === "operador" ? "cj-l-operadores" : undefined} onGravar={(v) => gravarCampo(l, k, v)} /> : l[k]}</td>
+                      <td key={k} style={{ whiteSpace: "normal" }}><Celula valor={l[k]} rotulo={`${k} do ${l.numero}`} largura={w} lista={k === "operador" ? "cj-l-operadores" : undefined} onGravar={(v) => gravarCampo(l, k, v)} /></td>
                     ))}
                     <td>
-                      {doSite && (
-                        <span style={{ display: "inline-flex", gap: 6 }}>
+                      <span style={{ display: "inline-flex", gap: 6 }}>
                           <button type="button" className="btn btn-sm" disabled={!!ocupado} onClick={() => void pdfDeNovo(l)}>
                             PDF
                           </button>
-                          {podeDescartar(l, linhas, dados.emitidos) && (
-                            <button
-                              type="button"
-                              className="btn btn-sm danger"
-                              disabled={!!ocupado}
-                              onClick={() => window.confirm(`Descartar o comunicado ${l.numero} (${l.empresa}, ${l.data} ${l.horario})? O número volta a ficar livre. Só faça isso se ele NÃO foi enviado ao SEI.`) && void mandar({ acao: "descartar", id: l.id }, `Comunicado ${l.numero} descartado: o número está livre. Se o PDF ficou na pasta, apague-o.`)}
-                            >
-                              Descartar
-                            </button>
-                          )}
                           {l.situacao !== "cancelado" && (
                             <button type="button" className="btn btn-sm" disabled={!!ocupado} onClick={() => void mandar({ acao: "editar", id: l.id, situacao: l.situacao === "nao_executado" ? "comunicado" : "nao_executado" })}>
                               {l.situacao === "nao_executado" ? "Executado" : "Não exec."}
                             </button>
                           )}
                         </span>
-                      )}
                     </td>
                   </tr>
                 );
@@ -729,8 +739,6 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
           )}
         </div>
       </div>
-
-      {temHistorico && importacao}
 
       {toast && (
         <div id="toast-host" role="status">

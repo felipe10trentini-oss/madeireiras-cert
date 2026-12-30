@@ -114,10 +114,13 @@ export function numerar(linhas: LinhaCj[], emitidos: string[], ids: Set<string>)
   return out;
 }
 
-/** Só o último nº do ano pode ser descartado (teste, engano), sem alteração, cancelamento ou certificado: assim não sobra buraco. */
-export function podeDescartar(l: LinhaCj, linhas: LinhaCj[], emitidos: string[]): boolean {
-  const ano = anoDoNumero(l.numero) ?? 0;
-  return ano >= ANO_MODELO_NOVO && l.situacao !== "pendente" && !l.retificacao && !l.certificado && +l.numero.split("/")[0] === ultimoNumeroCj(linhas, emitidos, ano) && !emitidos.some((n) => n.startsWith(`${l.numero}-`));
+/** O último nº usado em cada ano do site, do mais novo para o mais antigo: só ele pode ser descartado, para não sobrar buraco. */
+export function ultimosUsados(linhas: LinhaCj[], emitidos: string[]): { numero: string; variantes: string[]; linha?: LinhaCj }[] {
+  const anos = new Set([...linhas.map((l) => l.numero), ...emitidos].map((n) => anoDoNumero(numeroBase(n)) ?? 0).filter((a) => a >= ANO_MODELO_NOVO));
+  return [...anos].sort((a, b) => b - a).map((ano) => {
+    const numero = numeroCj(ultimoNumeroCj(linhas, emitidos, ano), ano);
+    return { numero, variantes: emitidos.filter((n) => numeroBase(n) === numero), linha: linhas.find((l) => l.numero === numero) };
+  });
 }
 
 /** O que impede lançar a linha, ou null. */

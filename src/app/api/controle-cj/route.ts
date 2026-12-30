@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { lerSessao, respostaNaoAutorizado } from "@/lib/auth";
 import { ANO_MODELO_NOVO } from "@/lib/comunicado2027Texto";
-import { anoDaData, CAMPOS_DEPOIS, CAMPOS_PROGRAMACAO, erroDaLinha, horarioCj, numerar, podeDescartar, semAcento, type CampoCj, type EmpresaCj, type EstadoCj, type LinhaCj, type SituacaoCj } from "@/lib/controleCj";
-import { comControleCj, descartarRegistro } from "@/lib/controleCjDb";
+import { anoDaData, CAMPOS_DEPOIS, CAMPOS_PROGRAMACAO, erroDaLinha, horarioCj, numerar, semAcento, ultimosUsados, type CampoCj, type EmpresaCj, type EstadoCj, type LinhaCj, type SituacaoCj } from "@/lib/controleCj";
+import { comControleCj, descartarRegistros } from "@/lib/controleCjDb";
 
 export const runtime = "nodejs";
 
@@ -94,19 +94,17 @@ export async function POST(req: Request) {
         for (const l of e.linhas) if (ids.has(l.id) && l.situacao === "comunicado" && !emitidos.includes(l.numero)) Object.assign(l, { numero: "", situacao: "pendente" });
       };
     } else if (b.acao === "descartar") {
-      const id = txt(b.id, 60);
+      const numero = txt(b.numero, 20);
       const conferir = (e: EstadoCj, emitidos: string[]) => {
-        const [l] = linhasDe(e, new Set([id]));
-        if (!podeDescartar(l, e.linhas, emitidos)) throw new Recusa(`O ${l.numero} não pode ser descartado: só o último número, sem alteração nem certificado. Se já foi ao SEI, cancele na aba Comunicados.`);
-        return l;
+        const u = ultimosUsados(e.linhas, emitidos).find((x) => x.numero === numero);
+        if (!u) throw new Recusa(`O ${numero} não é o último número usado: confira a lista atualizada.`);
+        if (u.linha?.certificado) throw new Recusa(`O ${numero} já tem certificado: não dá para descartar.`);
+        return u;
       };
       const antes = await comControleCj();
-      const l = conferir(antes, antes.emitidos);
-      if (antes.emitidos.includes(l.numero)) await descartarRegistro(l.numero);
-      mudar = (e, emitidos) => {
-        conferir(e, emitidos);
-        e.linhas = e.linhas.filter((x) => x.id !== id);
-      };
+      const { variantes } = conferir(antes, antes.emitidos);
+      if (variantes.length) await descartarRegistros(variantes);
+      mudar = (e) => void (e.linhas = e.linhas.filter((l) => l.numero !== numero || !!l.certificado));
     } else if (b.acao === "empresas") {
       const empresas = empresasDe(b.empresas);
       mudar = (e) => void (e.empresas = empresas);
