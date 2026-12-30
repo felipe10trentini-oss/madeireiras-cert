@@ -8,6 +8,7 @@ import { clip, closePath, degrees, endPath, lineTo, moveTo, PDFDocument, popGrap
 import type { CampoComunicado, ModeloComunicado } from "./comunicadoModelo";
 import { partirNumero } from "./comunicadoRetificacao";
 import { QUADROS_2027, type Quadro2027 } from "./comunicado2027Texto";
+import type { Cor } from "./corComunicado";
 import type { FontesPdf } from "./declaracaoLgPdf";
 
 export type Situacao = "emitido" | "alteracao" | "cancelado";
@@ -25,6 +26,8 @@ export interface EmpresaComunicado {
   cabecalho: string[];
   regMapa?: string | null;
   logo?: LogoComunicado | null;
+  /** Cor tirada do logo; sem ela, o verde padrão. */
+  cor?: Cor | null;
 }
 
 export interface Comunicado2027 {
@@ -105,17 +108,16 @@ export async function logoDoModelo(bytes: Uint8Array | ArrayBuffer, aba: string)
 }
 
 const hex = (h: string): RGB => rgb(parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255);
-const VERDE = hex("#1f4d36");
-const VERDE_ESCURO = hex("#163a28");
-const VERDE_CLARO = hex("#cfe0d5");
-const FUNDO = hex("#eef4f0");
-const LINHA = hex("#b9c6bd");
-const LINHA_CLARA = hex("#d3e0d7");
+/** Tons do comunicado: o verde padrão ou os da cor da empresa (ver corComunicado.ts). */
+function tons(cor?: Cor | null) {
+  if (!cor) return { VERDE: hex("#1f4d36"), VERDE_ESCURO: hex("#163a28"), VERDE_CLARO: hex("#cfe0d5"), FUNDO: hex("#eef4f0"), LINHA: hex("#b9c6bd"), LINHA_CLARA: hex("#d3e0d7"), ETIQUETA: hex("#e2efe6") };
+  const com = (alvo: number, k: number) => rgb(...(cor.map((v) => v + (alvo - v) * k) as Cor));
+  return { VERDE: rgb(...cor), VERDE_ESCURO: com(0, 0.27), VERDE_CLARO: com(1, 0.82), FUNDO: com(1, 0.94), LINHA: com(0.78, 0.8), LINHA_CLARA: com(1, 0.82), ETIQUETA: com(1, 0.89) };
+}
 const TINTA = hex("#1b1f1d");
 const CINZA = hex("#5a655f");
 const BRANCO = rgb(1, 1, 1);
-const SITUACAO: Record<Situacao, { nome: string; fundo: RGB; tinta: RGB }> = {
-  emitido: { nome: "Emitido", fundo: hex("#e2efe6"), tinta: VERDE },
+const SITUACAO: Record<Exclude<Situacao, "emitido">, { nome: string; fundo: RGB; tinta: RGB }> = {
   alteracao: { nome: "Alteração", fundo: hex("#e3ecfb"), tinta: hex("#1d4796") },
   cancelado: { nome: "Cancelado", fundo: hex("#fbe5e3"), tinta: hex("#9b1c1c") },
 };
@@ -139,7 +141,8 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
     [...s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/→/g, "para").replace(/[\u00a0\t]/g, " ").replace(/\r/g, "")].filter((ch) => ch === "\n" || tem.has(ch.codePointAt(0)!)).join("");
   const numero = (c.valores.numero ?? "").trim();
   const sit = situacaoDe(numero);
-  const S = SITUACAO[sit];
+  const { VERDE, VERDE_ESCURO, VERDE_CLARO, FUNDO, LINHA, LINHA_CLARA, ETIQUETA } = tons(c.empresa.cor);
+  const S = sit === "emitido" ? { nome: "Emitido", fundo: ETIQUETA, tinta: VERDE } : SITUACAO[sit];
   doc.setTitle(`Comunicado de tratamento ${numero}`);
   doc.setAuthor(c.empresa.cabecalho[0] ?? "");
   doc.setCreator("Certificados Madeireiras");

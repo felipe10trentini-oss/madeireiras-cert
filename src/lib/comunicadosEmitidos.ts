@@ -3,6 +3,7 @@
 // Roda no navegador; a API é /api/comunicados/emitidos.
 import { cabecalhoDe, gerarComunicado2027, logoDoModelo, type Situacao, type ValoresComunicado } from "./comunicado2027Pdf";
 import type { ModeloComunicado } from "./comunicadoModelo";
+import { corDoLogoComunicado } from "./corComunicado";
 import { baixarFontes } from "./declaracaoLgPdf";
 import type { Madeireira } from "./madeireiras";
 import { cabecalhoSenha } from "./senhaEquipe";
@@ -54,7 +55,7 @@ export async function pdfDoComunicado(
 ): Promise<Uint8Array> {
   const [fontes, logo] = await Promise.all([baixarFontes(), logoDoModelo(bytesModelo, modelo.aba)]);
   const cnpj = soDigitos(empresa.cnpj).replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
-  const dados = { cabecalho: cabecalhoDe(modelo, { ...empresa, cnpj }), regMapa: empresa.regMapa || modelo.registro, logo };
+  const dados = { cabecalho: cabecalhoDe(modelo, { ...empresa, cnpj }), regMapa: empresa.regMapa || modelo.registro, logo, cor: await corDoLogoComunicado(logo) };
   return gerarComunicado2027({ empresa: dados, valores: c.valores, referencia: c.referencia, emitidoEm: new Date() }, fontes);
 }
 
