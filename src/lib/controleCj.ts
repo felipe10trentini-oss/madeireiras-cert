@@ -114,6 +114,12 @@ export function numerar(linhas: LinhaCj[], emitidos: string[], ids: Set<string>)
   return out;
 }
 
+/** Só o último nº do ano pode ser descartado (teste, engano), sem alteração, cancelamento ou certificado: assim não sobra buraco. */
+export function podeDescartar(l: LinhaCj, linhas: LinhaCj[], emitidos: string[]): boolean {
+  const ano = anoDoNumero(l.numero) ?? 0;
+  return ano >= ANO_MODELO_NOVO && l.situacao !== "pendente" && !l.retificacao && !l.certificado && +l.numero.split("/")[0] === ultimoNumeroCj(linhas, emitidos, ano) && !emitidos.some((n) => n.startsWith(`${l.numero}-`));
+}
+
 /** O que impede lançar a linha, ou null. */
 export function erroDaLinha(l: Pick<LinhaCj, (typeof CAMPOS_PROGRAMACAO)[number]>): string | null {
   if (!dataValida(l.data)) return "data inválida";

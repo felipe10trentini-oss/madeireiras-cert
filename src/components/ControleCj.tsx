@@ -16,6 +16,7 @@ import {
   nomePdfCj,
   numerar,
   pendentesEmOrdem,
+  podeDescartar,
   porTempo,
   repetido,
   semAcento,
@@ -640,6 +641,16 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
                           <button type="button" className="btn btn-sm" disabled={!!ocupado} onClick={() => void pdfDeNovo(l)}>
                             PDF
                           </button>
+                          {podeDescartar(l, linhas, dados.emitidos) && (
+                            <button
+                              type="button"
+                              className="btn btn-sm danger"
+                              disabled={!!ocupado}
+                              onClick={() => window.confirm(`Descartar o comunicado ${l.numero} (${l.empresa}, ${l.data} ${l.horario})? O número volta a ficar livre. Só faça isso se ele NÃO foi enviado ao SEI.`) && void mandar({ acao: "descartar", id: l.id }, `Comunicado ${l.numero} descartado: o número está livre. Se o PDF ficou na pasta, apague-o.`)}
+                            >
+                              Descartar
+                            </button>
+                          )}
                           {l.situacao !== "cancelado" && (
                             <button type="button" className="btn btn-sm" disabled={!!ocupado} onClick={() => void mandar({ acao: "editar", id: l.id, situacao: l.situacao === "nao_executado" ? "comunicado" : "nao_executado" })}>
                               {l.situacao === "nao_executado" ? "Executado" : "Não exec."}

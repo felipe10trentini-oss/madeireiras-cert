@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { lerSessao, respostaNaoAutorizado } from "@/lib/auth";
 import { ANO_MODELO_NOVO } from "@/lib/comunicado2027Texto";
-import { anoDaData, CAMPOS_DEPOIS, CAMPOS_PROGRAMACAO, erroDaLinha, horarioCj, numerar, semAcento, type CampoCj, type EmpresaCj, type EstadoCj, type LinhaCj, type SituacaoCj } from "@/lib/controleCj";
-import { comControleCj } from "@/lib/controleCjDb";
+import { anoDaData, CAMPOS_DEPOIS, CAMPOS_PROGRAMACAO, erroDaLinha, horarioCj, numerar, podeDescartar, semAcento, type CampoCj, type EmpresaCj, type EstadoCj, type LinhaCj, type SituacaoCj } from "@/lib/controleCj";
+import { comControleCj, descartarRegistro } from "@/lib/controleCjDb";
 
 export const runtime = "nodejs";
 
@@ -39,7 +39,7 @@ export async function GET(req: Request) {
   }
 }
 
-/** { acao: "lancar" | "editar" | "excluir" | "comunicar" | "desfazer" | "empresas" | "importar", … } */
+/** { acao: "lancar" | "editar" | "excluir" | "comunicar" | "desfazer" | "descartar" | "empresas" | "importar", … } */
 export async function POST(req: Request) {
   const sessao = lerSessao(req);
   if (!sessao) return respostaNaoAutorizado();
@@ -92,6 +92,20 @@ export async function POST(req: Request) {
       // Os PDFs não saíram: devolve os números, menos os que chegaram a ser registrados.
       mudar = (e, emitidos) => {
         for (const l of e.linhas) if (ids.has(l.id) && l.situacao === "comunicado" && !emitidos.includes(l.numero)) Object.assign(l, { numero: "", situacao: "pendente" });
+      };
+    } else if (b.acao === "descartar") {
+      const id = txt(b.id, 60);
+      const conferir = (e: EstadoCj, emitidos: string[]) => {
+        const [l] = linhasDe(e, new Set([id]));
+        if (!podeDescartar(l, e.linhas, emitidos)) throw new Recusa(`O ${l.numero} não pode ser descartado: só o último número, sem alteração nem certificado. Se já foi ao SEI, cancele na aba Comunicados.`);
+        return l;
+      };
+      const antes = await comControleCj();
+      const l = conferir(antes, antes.emitidos);
+      if (antes.emitidos.includes(l.numero)) await descartarRegistro(l.numero);
+      mudar = (e, emitidos) => {
+        conferir(e, emitidos);
+        e.linhas = e.linhas.filter((x) => x.id !== id);
       };
     } else if (b.acao === "empresas") {
       const empresas = empresasDe(b.empresas);

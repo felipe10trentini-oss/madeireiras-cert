@@ -51,6 +51,17 @@ const lerRegistro = (numero: string) => {
   const m = numero.match(/^(\d+)\/(\d{4})(-\w+)?$/)!;
   return baixarJson<{ valores?: Record<string, string>; emitidoEm?: string }>(`${CNPJ_CJ}/comunicados/${m[2]}/${m[1].padStart(5, "0")}${m[3] ?? ""}.json`);
 };
+/** Tira o comunicado do registro (o nº volta a ficar livre); uma cópia fica em "…/anteriores/". */
+export async function descartarRegistro(numero: string): Promise<void> {
+  const [n, ano] = numero.split("/");
+  const dir = `${CNPJ_CJ}/comunicados/${ano}`;
+  const arq = n.padStart(5, "0");
+  const guardado = await baixarJson<object>(`${dir}/${arq}.json`);
+  const g = await pasta().upload(`${dir}/anteriores/${arq}_${Date.now()}.json`, Buffer.from(JSON.stringify(guardado)), { contentType: "application/json" });
+  if (g.error) throw g.error;
+  const r = await pasta().remove([`${dir}/${arq}.json`]);
+  if (r.error) throw r.error;
+}
 const ehCancelamento = (sufixo: string) => /^A?C\d*$/.test(sufixo);
 
 /**
