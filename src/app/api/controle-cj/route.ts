@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { lerSessao, respostaNaoAutorizado } from "@/lib/auth";
 import { ANO_MODELO_NOVO } from "@/lib/comunicado2027Texto";
-import { anoDaData, CAMPOS_DEPOIS, CAMPOS_PROGRAMACAO, erroDaLinha, horarioCj, numerar, semAcento, ultimosUsados, type CampoCj, type EmpresaCj, type EstadoCj, type LinhaCj, type SituacaoCj } from "@/lib/controleCj";
+import { anoDaData, CAMPOS_DEPOIS, CAMPOS_PROGRAMACAO, controleDe, erroDaLinha, horarioCj, numerar, semAcento, ultimosUsados, type CampoCj, type EmpresaCj, type EstadoCj, type LinhaCj, type SituacaoCj } from "@/lib/controleCj";
 import { comControleCj, descartarRegistros } from "@/lib/controleCjDb";
 
 export const runtime = "nodejs";
@@ -17,8 +17,8 @@ const campos = (o: Record<string, unknown>) => Object.fromEntries(TODOS.map((k) 
 const lista = (v: unknown, max: number) => (Array.isArray(v) ? (v.slice(0, max) as Record<string, unknown>[]) : []);
 
 function empresasDe(v: unknown): EmpresaCj[] {
-  const out = lista(v, 200).map((e) => ({ empresa: txt(e?.empresa, 80), nome: txt(e?.nome), cnpj: txt(e?.cnpj, 20), endereco: txt(e?.endereco, 300), email: txt(e?.email, 120), telefone: txt(e?.telefone, 40) })).filter((e) => e.empresa);
-  if (new Set(out.map((e) => semAcento(e.empresa))).size !== out.length) throw new Recusa("Há duas empresas com o mesmo nome curto.");
+  const out = lista(v, 1000).map((e) => ({ empresa: txt(e?.empresa, 80), nome: txt(e?.nome), cnpj: txt(e?.cnpj, 20), endereco: txt(e?.endereco, 300), email: txt(e?.email, 120), telefone: txt(e?.telefone, 60), contratante: txt(e?.contratante, 300), contato: txt(e?.contato, 120), telefoneResp: txt(e?.telefoneResp, 60), obs: txt(e?.obs) })).filter((e) => e.empresa);
+  if (new Set(out.map((e) => semAcento(e.empresa))).size !== out.length) throw new Recusa("Há dois cadastros com o mesmo nome curto.");
   return out;
 }
 
@@ -29,13 +29,19 @@ const linhasDe = (estado: EstadoCj, ids: Set<string>) => {
   return ls;
 };
 
+/** O controle pedido em ?controle=cj|mann. */
+const controleDo = (req: Request) => controleDe(new URL(req.url).searchParams.get("controle") ?? "cj");
+const semControle = () => NextResponse.json({ error: "Controle inválido." }, { status: 400 });
+
 export async function GET(req: Request) {
   if (!lerSessao(req)) return respostaNaoAutorizado();
+  const cfg = controleDo(req);
+  if (!cfg) return semControle();
   try {
-    return NextResponse.json(await comControleCj(), semCache);
+    return NextResponse.json(await comControleCj(cfg), semCache);
   } catch (err) {
-    console.error("Falha ao ler o controle da CJ", err);
-    return NextResponse.json({ error: "Não consegui ler o controle da CJ." }, { status: 503 });
+    console.error(`Falha ao ler o controle da ${cfg.nome}`, err);
+    return NextResponse.json({ error: `Não consegui ler o controle da ${cfg.nome}.` }, { status: 503 });
   }
 }
 
@@ -43,6 +49,8 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   const sessao = lerSessao(req);
   if (!sessao) return respostaNaoAutorizado();
+  const cfg = controleDo(req);
+  if (!cfg) return semControle();
   const b = ((await req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
   const por = sessao.nome;
   const ids = new Set(Array.isArray(b.ids) ? b.ids.filter((x): x is string => typeof x === "string").slice(0, 60) : []);
@@ -101,9 +109,9 @@ export async function POST(req: Request) {
         if (u.linha?.certificado) throw new Recusa(`O ${numero} já tem certificado: não dá para descartar.`);
         return u;
       };
-      const antes = await comControleCj();
+      const antes = await comControleCj(cfg);
       const { variantes } = conferir(antes, antes.emitidos);
-      if (variantes.length) await descartarRegistros(variantes);
+      if (variantes.length) await descartarRegistros(cfg, variantes);
       mudar = (e) => void (e.linhas = e.linhas.filter((l) => l.numero !== numero || !!l.certificado));
     } else if (b.acao === "empresas") {
       const empresas = empresasDe(b.empresas);
@@ -122,10 +130,10 @@ export async function POST(req: Request) {
         e.empresas = [...e.empresas, ...empresas.filter((n) => !e.empresas.some((x) => semAcento(x.empresa) === semAcento(n.empresa)))];
       };
     } else return NextResponse.json({ error: "Pedido inválido." }, { status: 400 });
-    return NextResponse.json(await comControleCj(mudar), semCache);
+    return NextResponse.json(await comControleCj(cfg, mudar), semCache);
   } catch (err) {
     if (err instanceof Recusa) return NextResponse.json({ error: err.message }, { status: 400 });
-    console.error("Falha ao gravar o controle da CJ", err);
-    return NextResponse.json({ error: "Não consegui gravar o controle da CJ: nada mudou." }, { status: 503 });
+    console.error(`Falha ao gravar o controle da ${cfg.nome}`, err);
+    return NextResponse.json({ error: `Não consegui gravar o controle da ${cfg.nome}: nada mudou.` }, { status: 503 });
   }
 }

@@ -3,6 +3,7 @@
 // comunicado estão em vermelho. Daqui saem só esses, com o nº do aviso; a aba DADOS dá o nome, o CNPJ e o
 // endereço de cada empresa. A aba PETICIONAMENTO (senhas do SEI) não é lida. Roda no navegador.
 import JSZip from "jszip";
+import { CONTROLES, type ConfigControle, type EmpresaCj } from "./controleCj";
 
 export interface LinhaControleCj {
   aviso: string;
@@ -26,10 +27,11 @@ export interface LinhaPlanilhaCj extends LinhaControleCj {
   certificado: string;
   serie: string;
   nfe: string;
+  veiculo: string;
 }
 export interface PlanilhaCj {
   linhas: LinhaPlanilhaCj[];
-  empresas: { empresa: string; nome: string; cnpj: string; endereco: string; email: string; telefone: string }[];
+  empresas: EmpresaCj[];
 }
 
 const desescapar = (s: string) =>
@@ -75,8 +77,11 @@ export async function pendentesDaPlanilhaCj(bytes: ArrayBuffer | Uint8Array): Pr
   return p && p.linhas.filter((l) => l.vermelha && /^\d{1,5}\/\d{2,4}/.test(l.aviso));
 }
 
-/** A aba CONTROLE inteira e as empresas da aba DADOS, ou null se não é a planilha da CJ. */
-export async function lerPlanilhaCj(bytes: ArrayBuffer | Uint8Array): Promise<PlanilhaCj | null> {
+/**
+ * A aba CONTROLE inteira e as empresas da aba DADOS, ou null se não é a planilha da CJ. Na Mann, a aba BASE e os
+ * clientes da aba DADOS do Excel de comunicado dela.
+ */
+export async function lerPlanilhaCj(bytes: ArrayBuffer | Uint8Array, cfg: ConfigControle = CONTROLES.cj): Promise<PlanilhaCj | null> {
   const zip = await JSZip.loadAsync(bytes);
   const wb = (await zip.file("xl/workbook.xml")?.async("string")) ?? "";
   const rels = (await zip.file("xl/_rels/workbook.xml.rels")?.async("string")) ?? "";
@@ -86,7 +91,7 @@ export async function lerPlanilhaCj(bytes: ArrayBuffer | Uint8Array): Promise<Pl
     const alvo = rid ? rels.match(new RegExp(`<Relationship[^>]*Id="${rid}"[^>]*>`))?.[0]?.match(/Target="([^"]+)"/)?.[1] : undefined;
     return alvo ? `xl/${alvo.replace(/^\/?xl\//, "")}` : null;
   };
-  const cControle = caminho(/^controle$/i);
+  const cControle = caminho(cfg.planilha.aba);
   if (!cControle) return null;
   const sst = (await zip.file("xl/sharedStrings.xml")?.async("string")) ?? "";
   const textos = [...sst.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => desescapar([...m[1].matchAll(/<t[^>]*>([^<]*)<\/t>/g)].map((t) => t[1]).join("")));
@@ -106,7 +111,7 @@ export async function lerPlanilhaCj(bytes: ArrayBuffer | Uint8Array): Promise<Pl
       const cel: Record<number, string> = {};
       let vermelha = false;
       for (const c2 of r[1].matchAll(/<c r="([A-Z]+)\d+"([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-        const v = c2[3]?.match(/<v>([\s\S]*?)<\/v>/)?.[1] ?? c2[3]?.match(/<t[^>]*>([^<]*)<\/t>/)?.[1];
+        const v = c2[3]?.match(/<v\b[^>]*>([\s\S]*?)<\/v>/)?.[1] ?? c2[3]?.match(/<t[^>]*>([^<]*)<\/t>/)?.[1];
         const col = colunaDe(c2[1]);
         if (v == null) continue;
         cel[col] = (/t="s"/.test(c2[2]) ? (textos[+v] ?? "") : desescapar(v)).trim();
@@ -118,7 +123,7 @@ export async function lerPlanilhaCj(bytes: ArrayBuffer | Uint8Array): Promise<Pl
   };
 
   const controle = await linhasDa(cControle);
-  const iCab = controle.findIndex((l) => Object.values(l.cel).some((t) => /^aviso$/i.test(t)) && Object.values(l.cel).some((t) => /^empresa$/i.test(t)));
+  const iCab = controle.findIndex((l) => Object.values(l.cel).some((t) => /^aviso$/i.test(t)) && Object.values(l.cel).some((t) => cfg.planilha.empresa.test(semAcento(t))));
   if (iCab < 0) return null;
   const cab = controle[iCab].cel;
   const col = (re: RegExp) => +(Object.entries(cab).find(([, t]) => re.test(semAcento(t)))?.[0] ?? 0);
@@ -126,7 +131,7 @@ export async function lerPlanilhaCj(bytes: ArrayBuffer | Uint8Array): Promise<Pl
     aviso: col(/^aviso$/),
     data: col(/^data$/),
     hora: col(/^horario$/),
-    empresa: col(/^empresa$/),
+    empresa: col(cfg.planilha.empresa),
     local: col(/^local$/),
     material: col(/^material/),
     qtd: col(/^quant/),
@@ -136,26 +141,37 @@ export async function lerPlanilhaCj(bytes: ArrayBuffer | Uint8Array): Promise<Pl
     certificado: col(/^cert/),
     serie: col(/serie$/),
     nfe: col(/^nf-?e?$/),
+    veiculo: col(/^veiculo$/),
   };
 
   // DADOS: Empresa -> Nome, CNPJ, Endereço.
-  const dados = new Map<string, PlanilhaCj["empresas"][number]>();
+  const dados = new Map<string, EmpresaCj>();
   const cDados = caminho(/^dados$/i);
   if (cDados) {
     const ls = await linhasDa(cDados);
-    const iD = ls.findIndex((l) => Object.values(l.cel).some((t) => /^empresa$/i.test(t)));
+    const iD = ls.findIndex((l) => Object.values(l.cel).some((t) => cfg.planilha.empresa.test(semAcento(t))));
     if (iD >= 0) {
       const cd = ls[iD].cel;
       const c = (re: RegExp) => +(Object.entries(cd).find(([, t]) => re.test(semAcento(t)))?.[0] ?? 0);
-      const [cE, cN, cC, cEnd, cM, cT] = [c(/^empresa$/), c(/^nome$/), c(/^cnpj$/), c(/^endereco$/), c(/^e-?mail$/), c(/^telefone$/)];
-      for (const l of ls.slice(iD + 1)) if (l.cel[cE]) dados.set(semAcento(l.cel[cE]), { empresa: l.cel[cE], nome: l.cel[cN] ?? "", cnpj: l.cel[cC] ?? "", endereco: l.cel[cEnd] ?? "", email: l.cel[cM] ?? "", telefone: l.cel[cT] ?? "" });
+      const [cE, cN, cC, cEnd, cM, cT] = [c(cfg.planilha.empresa), c(/^nome$/), c(/^cnpj$/), c(/^endereco( do tratamento)?$/), c(/^e-?mail$/), c(/^telefone$/)];
+      const [cCt, cCo, cTr, cOb] = [c(/^endereco do contratante$/), c(/^contato$/), c(/^telefone resp/), c(/^obs$/)];
+      for (const { cel } of ls.slice(iD + 1)) {
+        if (!cel[cE]) continue;
+        const e: EmpresaCj = { empresa: cel[cE], nome: cel[cN] ?? "", cnpj: cel[cC] ?? "", endereco: cel[cEnd] ?? "", email: cel[cM] ?? "", telefone: cel[cT] ?? "" };
+        if (cfg.mann) Object.assign(e, { contratante: cel[cCt] ?? "", contato: cel[cCo] ?? "", telefoneResp: cel[cTr] ?? "", obs: cel[cOb] ?? "" });
+        // Nome repetido: o Excel (PROCV) usa o primeiro; o outro entra como "Aguapei (2)" se o endereço for outro.
+        const ja = dados.get(semAcento(e.empresa));
+        if (ja && semAcento(ja.endereco) === semAcento(e.endereco)) continue;
+        for (let n = 2; dados.has(semAcento(e.empresa)); n++) e.empresa = `${cel[cE]} (${n})`;
+        dados.set(semAcento(e.empresa), e);
+      }
     }
   }
 
   const linhas: LinhaPlanilhaCj[] = [];
   for (const l of controle.slice(iCab + 1)) {
     const aviso = l.cel[k.aviso] ?? "";
-    if (!/\d/.test(aviso)) continue;
+    if (!(cfg.mann ? /^\d+\// : /\d/).test(aviso)) continue;
     const empresa = l.cel[k.empresa] ?? "";
     const d = dados.get(semAcento(empresa));
     linhas.push({
@@ -166,13 +182,14 @@ export async function lerPlanilhaCj(bytes: ArrayBuffer | Uint8Array): Promise<Pl
       certificado: l.cel[k.certificado] ?? "",
       serie: l.cel[k.serie] ?? "",
       nfe: l.cel[k.nfe] ?? "",
+      veiculo: l.cel[k.veiculo] ?? "",
       data: dataDe(l.cel[k.data] ?? ""),
       horario: horaDe(l.cel[k.hora] ?? ""),
       empresa,
       local: l.cel[k.local] ?? "",
       material: l.cel[k.material] ?? "",
       quantidade: (l.cel[k.qtd] ?? "").replace(/\.0+$/, ""),
-      unidade: l.cel[k.unidade] ?? "",
+      unidade: (l.cel[k.unidade] ?? "").replace(/^\d+$/, (n) => (cfg.mann ? `Unidade ${n}` : n)),
       nome: d?.nome ?? "",
       cnpj: d?.cnpj ?? "",
       endereco: d?.endereco ?? "",

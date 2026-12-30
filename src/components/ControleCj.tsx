@@ -1,6 +1,6 @@
 "use client";
 
-// Controle de tratamentos da CJ Tedeski: lança a programação do dia uma vez, gera os comunicados dela e
+// Controle de tratamentos da CJ Tedeski e da Mann Móvel (`cfg` diz qual): lança a programação do dia uma vez, gera os comunicados dela e
 // acompanha até o certificado. De 2027 em diante; os de 2026 ficam na planilha e aqui só servem para sugerir o
 // preenchimento (não aparecem na tela nem no Excel).
 import JSZip from "jszip";
@@ -10,27 +10,28 @@ import { lerModeloComunicado } from "@/lib/comunicadoModelo";
 import { lerEmitido, pdfDoComunicado, registrarEmitidos, type ComunicadoEmitido } from "@/lib/comunicadosEmitidos";
 import {
   anoDaData,
-  CNPJ_CJ,
   erroDaLinha,
   horarioCj,
   horariosDoTexto,
-  nomePdfCj,
   numerar,
   pendentesEmOrdem,
   porTempo,
   repetido,
   semAcento,
+  totalDa,
   ultimosUsados,
   valoresDaLinha,
+  veiculoDa,
   type CampoCj,
+  type ConfigControle,
   type EmpresaCj,
   type EstadoCj,
   type LinhaCj,
   type SituacaoCj,
 } from "@/lib/controleCj";
-import { excelDoControle } from "@/lib/controleCjExcel";
+import { excelDaMann, excelDoControle } from "@/lib/controleCjExcel";
 import type { MadeireiraSalva } from "@/lib/madeireirasDb";
-import { escolherPasta, pastaLembrada, pastaSuportada, permissao, salvarNaPasta, ultimoDaPasta, type Pasta } from "@/lib/pastaComunicados";
+import { escolherPasta, pastaDoMesMann, pastaLembrada, pastaSuportada, permissao, salvarNaPasta, ultimoDaPasta, type Pasta } from "@/lib/pastaComunicados";
 import { lerPlanilhaCj } from "@/lib/planilhaCj";
 import { cabecalhoSenha } from "@/lib/senhaEquipe";
 import { soDigitos } from "@/lib/util";
@@ -40,7 +41,7 @@ import { SoltarArquivos } from "./SoltarArquivos";
 const DURACAO = "32 min";
 const PAGINA = 60;
 
-type Rascunho = Pick<LinhaCj, "id" | "data" | "horario" | "empresa" | "local" | "material" | "quantidade" | "operador" | "unidade">;
+type Rascunho = Pick<LinhaCj, "id" | "data" | "horario" | "empresa" | "local" | "material" | "quantidade" | "operador" | "unidade" | "veiculo">;
 type Resposta = EstadoCj & { emitidos: string[] };
 
 const SITUACOES: { id: string; nome: string; classe: string }[] = [
@@ -93,7 +94,7 @@ function Celula({ valor, rotulo, largura, lista, onGravar }: { valor: string; ro
   );
 }
 
-export function ControleCj({ senha, sair }: { senha: string; sair: () => void }) {
+export function ControleCj({ senha, sair, cfg }: { senha: string; sair: () => void; cfg: ConfigControle }) {
   const [dados, setDados] = useState<Resposta | null>(null);
   const [cadastro, setCadastro] = useState<MadeireiraSalva | null>(null);
   const [pasta, setPasta] = useState<{ p: Pasta; ok: boolean } | null>(null);
@@ -101,34 +102,35 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
   const [toast, setToast] = useState<string | null>(null);
   const [ocupado, setOcupado] = useState<string | null>(null);
 
-  const [form, setForm] = useState({ data: dataInicial(), empresa: "", unidade: "", local: "", material: "", quantidade: "", operador: "", horarios: "" });
+  const [form, setForm] = useState({ data: dataInicial(), empresa: "", unidade: "", local: "", material: "", quantidade: "", operador: "", veiculo: "", horarios: "" });
   const [rascunho, setRascunho] = useState<Rascunho[]>([]);
   const [fora, setFora] = useState<Set<string>>(new Set()); // pendentes desmarcados
   const [filtro, setFiltro] = useState({ mes: "", unidade: "", situacao: "", busca: "" });
   const [ver, setVer] = useState(PAGINA);
   const [retificando, setRetificando] = useState<ComunicadoEmitido | null>(null);
+  const [buscaEmpresa, setBuscaEmpresa] = useState("");
   const [empresasEdit, setEmpresasEdit] = useState<EmpresaCj[] | null>(null);
 
   const api = useCallback(
     async (corpo?: object): Promise<Resposta> => {
-      const r = await fetch("/api/controle-cj", { method: corpo ? "POST" : "GET", headers: { ...cabecalhoSenha(senha), ...(corpo ? { "Content-Type": "application/json" } : {}) }, body: corpo ? JSON.stringify(corpo) : undefined, cache: "no-store" });
+      const r = await fetch(`/api/controle-cj?controle=${cfg.id}`, { method: corpo ? "POST" : "GET", headers: { ...cabecalhoSenha(senha), ...(corpo ? { "Content-Type": "application/json" } : {}) }, body: corpo ? JSON.stringify(corpo) : undefined, cache: "no-store" });
       if (r.status === 401) sair();
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.error ?? "Não consegui falar com o site.");
       return j as Resposta;
     },
-    [senha, sair]
+    [senha, sair, cfg]
   );
 
   useEffect(() => {
     api()
       .then(setDados)
-      .catch((e) => setErro(e instanceof Error ? e.message : "Não consegui ler o controle da CJ."));
+      .catch((e) => setErro(e instanceof Error ? e.message : `Não consegui ler o controle da ${cfg.nome}.`));
     fetch("/api/madeireiras", { headers: cabecalhoSenha(senha), cache: "no-store" })
-      .then(async (r) => setCadastro((((await r.json()).empresas ?? []) as MadeireiraSalva[]).find((e) => soDigitos(e.cnpj) === CNPJ_CJ) ?? null))
+      .then(async (r) => setCadastro((((await r.json()).empresas ?? []) as MadeireiraSalva[]).find((e) => soDigitos(e.cnpj) === cfg.cnpj) ?? null))
       .catch(() => null);
     if (pastaSuportada()) void pastaLembrada().then(async (p) => p && setPasta({ p, ok: (await permissao(p)) === "granted" }));
-  }, [api, senha]);
+  }, [api, senha, cfg]);
 
   useEffect(() => {
     if (!toast) return;
@@ -171,12 +173,18 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
 
   function escolherEmpresa(empresa: string) {
     const u = ultimoDe(empresa);
-    setForm((f) => ({ ...f, empresa, ...(u ? { unidade: u.unidade, local: u.local, material: u.material, quantidade: u.quantidade, operador: u.operador } : {}) }));
+    setForm((f) => ({ ...f, empresa, ...(u ? { unidade: u.unidade, local: u.local, material: u.material, quantidade: u.quantidade, operador: u.operador, veiculo: u.veiculo ?? "" } : {}) }));
+  }
+
+  /** Na Mann, cada caminhão tem a sua placa e o seu operador. */
+  function mudarUnidade(unidade: string) {
+    const u = cfg.mann ? linhas.filter((l) => l.unidade === unidade).sort(porTempo).pop() : undefined;
+    setForm((f) => ({ ...f, unidade, ...(u ? { operador: u.operador || f.operador, veiculo: veiculoDa(unidade, linhas) } : {}) }));
   }
 
   const dataBr = isoParaBr(form.data);
   // Último dia desta empresa/unidade antes da data escolhida, para repetir.
-  const parecidas = linhas.filter((l) => (!form.empresa || l.empresa === form.empresa) && (!form.unidade || l.unidade === form.unidade) && l.situacao !== "cancelado" && brParaIso(l.data) < form.data).sort(porTempo);
+  const parecidas = linhas.filter((l) => (!cfg.mann || anoDaData(l.data) >= ANO_MODELO_NOVO) && (!form.empresa || l.empresa === form.empresa) && (!form.unidade || l.unidade === form.unidade) && l.situacao !== "cancelado" && brParaIso(l.data) < form.data).sort(porTempo);
   const ultimoDia = parecidas.length ? parecidas[parecidas.length - 1].data : null;
 
   function montar() {
@@ -197,7 +205,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
     const doDia = parecidas.filter((l) => l.data === ultimoDia);
     setRascunho((r) => [
       ...r,
-      ...doDia.map((l): Rascunho => ({ id: crypto.randomUUID(), data: dataBr, horario: horarioCj(l.horario) ?? l.horario, empresa: l.empresa, local: l.local, material: l.material, quantidade: l.quantidade, operador: l.operador, unidade: l.unidade })),
+      ...doDia.map((l): Rascunho => ({ id: crypto.randomUUID(), data: dataBr, horario: horarioCj(l.horario) ?? l.horario, empresa: l.empresa, local: l.local, material: l.material, quantidade: l.quantidade, operador: l.operador, unidade: l.unidade, veiculo: l.veiculo ?? "" })),
     ]);
   }
 
@@ -222,31 +230,35 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
     }
   }
 
-  /** O Excel da CJ guardado no site: de onde saem o logo, a cor e o cabeçalho do comunicado. */
+  /** O Excel da empresa guardado no site: de onde saem o logo, a cor e o cabeçalho do comunicado. */
   async function lerModelo() {
-    if (!cadastro) throw new Error("Não consegui ler a CJ Tedeski no cadastro do site: atualize a página (F5) e tente de novo.");
-    const r = await fetch(`/api/comunicados/modelo?cnpj=${CNPJ_CJ}`, { headers: cabecalhoSenha(senha), cache: "no-store" });
+    if (!cadastro) throw new Error(`Não consegui ler a ${cfg.nome} no cadastro do site: atualize a página (F5) e tente de novo.`);
+    const r = await fetch(`/api/comunicados/modelo?cnpj=${cfg.cnpj}`, { headers: cabecalhoSenha(senha), cache: "no-store" });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(j.error ?? "Não consegui ler o modelo do comunicado da CJ.");
-    if (!j.modelo) throw new Error("O Excel da CJ não está no site: carregue na aba Comunicados e tente de novo.");
+    if (!r.ok) throw new Error(j.error ?? `Não consegui ler o modelo do comunicado da ${cfg.nome}.`);
+    if (!j.modelo) throw new Error(`O Excel de comunicado da ${cfg.nome} não está no site: carregue na aba Comunicados e tente de novo.`);
     const bytes = Uint8Array.from(atob(j.modelo), (c) => c.charCodeAt(0));
     return { cadastro, bytes, modelo: await lerModeloComunicado(bytes) };
   }
 
-  /** Grava os PDFs na pasta da CJ; os que não der, baixa. Devolve o que aconteceu. */
-  async function entregar(pdfs: { nome: string; bytes: Uint8Array }[]): Promise<string> {
+  /** Grava os PDFs na pasta da empresa (na Mann, a do mês do tratamento); os que não der, baixa. Devolve o que aconteceu. */
+  async function entregar(pdfs: { nome: string; bytes: Uint8Array; data: string }[]): Promise<string> {
     const salvos: string[] = [];
     let onde = "";
     let existiam = 0;
     if (pasta?.ok && cadastro) {
       try {
-        const d = await ultimoDaPasta(pasta.p, cadastro);
-        if (d) {
-          onde = d.caminhoDestino;
-          for (const p of pdfs) {
-            if ((await salvarNaPasta(d.destino, p.nome, p.bytes)) === "salvo") salvos.push(p.nome);
-            else existiam++;
-          }
+        const d = cfg.mann ? null : await ultimoDaPasta(pasta.p, cadastro);
+        const ondes = new Set<string>();
+        for (const p of pdfs) {
+          const doMes = cfg.mann ? await pastaDoMesMann(pasta.p, p.data) : null;
+          const destino = d?.destino ?? doMes?.destino;
+          if (!destino) continue;
+          if ((await salvarNaPasta(destino, p.nome, p.bytes)) === "salvo") {
+            salvos.push(p.nome);
+            ondes.add(d?.caminhoDestino ?? doMes!.caminho);
+          } else existiam++;
+          onde = [...ondes].join("”, “");
         }
       } catch {
         // sem acesso à pasta: baixa o que faltou
@@ -257,7 +269,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
     else if (faltam.length) {
       const zip = new JSZip();
       for (const p of faltam) zip.file(p.nome, p.bytes);
-      baixar(await zip.generateAsync({ type: "uint8array" }), "Comunicados CJ Tedeski.zip", "application/zip");
+      baixar(await zip.generateAsync({ type: "uint8array" }), `Comunicados ${cfg.nome}.zip`, "application/zip");
     }
     return [salvos.length ? `${salvos.length} salvo(s) na pasta “${onde}”` : "", faltam.length ? `${faltam.length} baixado(s)${existiam ? " (já havia PDF com esse nome na pasta; não troquei)" : ""}` : ""].filter(Boolean).join("; ");
   }
@@ -266,7 +278,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
     const ids = escolhidos.map((l) => l.id);
     if (!ids.length) return;
     const semDados = [...new Set(escolhidos.filter((l) => !empresas.some((e) => semAcento(e.empresa) === semAcento(l.empresa) && e.nome && e.cnpj && e.endereco)).map((l) => l.empresa))];
-    if (semDados.length) return setToast(`Complete nome, CNPJ e endereço em “Empresas atendidas”: ${semDados.join(", ")}.`);
+    if (semDados.length) return setToast(`Complete nome, CNPJ e endereço em “${cfg.rotuloPlural}”: ${semDados.join(", ")}.`);
     setOcupado("Gerando os comunicados…");
     let reservou = false;
     let registrou = false;
@@ -277,10 +289,10 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
       reservou = true;
       setDados(r);
       const feitas = r.linhas.filter((l) => ids.includes(l.id)).sort((a, b) => a.numero.localeCompare(b.numero, "pt-BR", { numeric: true }));
-      const registros = feitas.map((l): ComunicadoEmitido => ({ numero: l.numero, situacao: "emitido", valores: valoresDaLinha(l, r.empresas.find((e) => semAcento(e.empresa) === semAcento(l.empresa))!, DURACAO), referencia: null, emitidoEm: new Date().toISOString() }));
+      const registros = feitas.map((l): ComunicadoEmitido => ({ numero: l.numero, situacao: "emitido", valores: valoresDaLinha(l, r.empresas.find((e) => semAcento(e.empresa) === semAcento(l.empresa))!, DURACAO, cfg), referencia: null, emitidoEm: new Date().toISOString() }));
       const pdfs = [];
-      for (const [i, reg] of registros.entries()) pdfs.push({ nome: nomePdfCj(reg.numero, feitas[i].local), bytes: await pdfDoComunicado(m.cadastro, m.modelo, m.bytes, reg) });
-      const { repetidos } = await registrarEmitidos(senha, CNPJ_CJ, registros);
+      for (const [i, reg] of registros.entries()) pdfs.push({ nome: cfg.nomePdf(reg.numero, feitas[i].local), data: feitas[i].data, bytes: await pdfDoComunicado(m.cadastro, m.modelo, m.bytes, reg) });
+      const { repetidos } = await registrarEmitidos(senha, cfg.cnpj, registros);
       if (repetidos.length) throw new Error(`O nº ${repetidos.join(", ")} acabou de sair pela aba Comunicados: gere de novo, com os números atualizados.`);
       registrou = true;
       setToast(`Comunicado(s) ${registros.map((x) => x.numero).join(", ")}: ${await entregar(pdfs)}.`);
@@ -299,8 +311,8 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
     try {
       const m = await lerModelo();
       const numero = l.retificacao ? `${l.numero}-${l.retificacao}` : l.numero;
-      const c = await lerEmitido(senha, CNPJ_CJ, numero);
-      setToast(`Comunicado ${numero}: ${await entregar([{ nome: nomePdfCj(numero, l.local), bytes: await pdfDoComunicado(m.cadastro, m.modelo, m.bytes, c) }])}.`);
+      const c = await lerEmitido(senha, cfg.cnpj, numero);
+      setToast(`Comunicado ${numero}: ${await entregar([{ nome: cfg.nomePdf(numero, l.local), data: l.data, bytes: await pdfDoComunicado(m.cadastro, m.modelo, m.bytes, c) }])}.`);
     } catch (e) {
       falhou(e, "Não consegui gerar o PDF.");
     } finally {
@@ -312,7 +324,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
   async function abrirRetificacao(l: LinhaCj) {
     setOcupado("Abrindo o comunicado…");
     try {
-      setRetificando(await lerEmitido(senha, CNPJ_CJ, l.retificacao ? `${l.numero}-${l.retificacao}` : l.numero));
+      setRetificando(await lerEmitido(senha, cfg.cnpj, l.retificacao ? `${l.numero}-${l.retificacao}` : l.numero));
     } catch (e) {
       falhou(e, "Não consegui abrir o comunicado.");
     } finally {
@@ -325,10 +337,10 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
     try {
       const m = await lerModelo();
       const pdf = await pdfDoComunicado(m.cadastro, m.modelo, m.bytes, c);
-      const { repetidos } = await registrarEmitidos(senha, CNPJ_CJ, [c]);
+      const { repetidos } = await registrarEmitidos(senha, cfg.cnpj, [c]);
       if (repetidos.length) throw new Error(`O ${c.numero} já foi feito em outro computador: confira a lista atualizada.`);
       setRetificando(null);
-      setToast(`Comunicado ${c.numero}: ${await entregar([{ nome: nomePdfCj(c.numero, c.valores.cidade ?? ""), bytes: pdf }])}.`);
+      setToast(`Comunicado ${c.numero}: ${await entregar([{ nome: cfg.nomePdf(c.numero, c.valores.cidade ?? ""), data: c.valores.data ?? "", bytes: pdf }])}.`);
     } catch (e) {
       setRetificando(null);
       falhou(e, "Não consegui gerar a retificação.");
@@ -341,19 +353,21 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
 
   async function importar(files: File[]) {
     const f = files.find((x) => /\.xlsx$/i.test(x.name));
-    if (!f) return setToast("Solte a “Controle_Tratamentos_CJ.xlsx”.");
+    if (!f) return setToast(`Solte a “${cfg.planilha.arquivo}”.`);
     setOcupado("Lendo a planilha…");
     try {
-      const p = await lerPlanilhaCj(await f.arrayBuffer());
-      if (!p) return setToast("Este Excel não é a planilha de controle da CJ (não achei a aba CONTROLE).");
-      const antigas = p.linhas.filter((l) => anoDaData(l.data) && anoDaData(l.data) < ANO_MODELO_NOVO);
+      const p = await lerPlanilhaCj(await f.arrayBuffer(), cfg);
+      if (!p) return setToast(`Este Excel não é a “${cfg.planilha.arquivo}” (não achei a aba ${cfg.mann ? "BASE" : "CONTROLE"}).`);
+      let antigas = p.linhas.filter((l) => anoDaData(l.data) && anoDaData(l.data) < ANO_MODELO_NOVO);
       const resto = p.linhas.length - antigas.length;
+      // Mann: são milhares; para sugerir basta o último de cada cliente em cada unidade.
+      if (cfg.mann) antigas = [...new Map([...antigas].sort((a, b) => brParaIso(a.data).localeCompare(brParaIso(b.data))).map((l) => [semAcento(`${l.empresa}|${l.unidade}`), l])).values()];
       const mandadas = antigas.map((l) => {
         const texto = [l.ciclo, l.certificado].find((x) => /[a-z]{4}/i.test(x)) ?? "";
         const situacao: SituacaoCj = /cancel/i.test(texto) || /-C$/i.test(l.aviso) ? "cancelado" : texto ? "nao_executado" : "comunicado";
-        return { numero: l.aviso, data: l.data, horario: horarioCj(l.horario) ?? l.horario, empresa: l.empresa, local: l.local, material: l.material, quantidade: l.quantidade, operador: l.operador, unidade: l.unidade, ciclo: l.ciclo, certificado: l.certificado, serie: l.serie, nfe: l.nfe, situacao };
+        return { numero: l.aviso, data: l.data, horario: horarioCj(l.horario) ?? l.horario, empresa: l.empresa, local: l.local, material: l.material, quantidade: l.quantidade, operador: l.operador, unidade: l.unidade, ciclo: l.ciclo, certificado: l.certificado, serie: l.serie, nfe: l.nfe, veiculo: l.veiculo, situacao };
       });
-      await mandar({ acao: "importar", linhas: mandadas, empresas: p.empresas }, `Empresas e sugestões de preenchimento trazidas da planilha.${resto ? ` ${resto} linha(s) de 2027 ou sem data não entraram: lance aqui.` : ""}`);
+      await mandar({ acao: "importar", linhas: mandadas, empresas: p.empresas }, `Trouxe da planilha ${cfg.mann ? "os clientes" : "as empresas"} e as sugestões de preenchimento.${resto ? ` ${resto} linha(s) de 2027 ou sem data não entraram: lance aqui.` : ""}`);
     } catch (e) {
       falhou(e, "Não consegui ler a planilha.");
     } finally {
@@ -381,10 +395,15 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
 
   if (!dados) return <div className="view">{erro ? <div className="alert-box critical" role="alert"><h4>Não foi possível continuar</h4><ul><li>{erro}</li></ul></div> : <p className="hint">Carregando o controle…</p>}</div>;
 
-  const campoForm = (k: "unidade" | "local" | "material" | "quantidade" | "operador", rotulo: string, lista?: string) => (
+  // Com muitos clientes, mostra 15 de cada vez; os recém-incluídos aparecem sempre.
+  const qe = semAcento(buscaEmpresa);
+  const achadas = (empresasEdit ?? empresas).map((e, i) => ({ e, i })).filter(({ i }) => i >= empresas.length || !qe || semAcento(`${empresas[i].empresa} ${empresas[i].nome} ${empresas[i].cnpj} ${empresas[i].endereco}`).includes(qe));
+  const empresasVistas = achadas.filter(({ i }, n) => n < 15 || i >= empresas.length);
+
+  const campoForm = (k: "unidade" | "local" | "material" | "quantidade" | "operador" | "veiculo", rotulo: string, lista?: string) => (
     <div className="field">
       <label htmlFor={`cj-${k}`}>{rotulo}</label>
-      <input id={`cj-${k}`} type="text" list={lista} value={form[k]} onChange={(e) => setForm((f) => ({ ...f, [k]: e.target.value }))} />
+      <input id={`cj-${k}`} type="text" list={lista} value={form[k]} onChange={(e) => (k === "unidade" ? mudarUnidade(e.target.value) : setForm((f) => ({ ...f, [k]: e.target.value })))} />
     </div>
   );
   const listaDe = (id: string, xs: string[]) => (
@@ -396,8 +415,8 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
   );
   const importacao = (
     <SoltarArquivos
-      titulo={ocupado ?? "Arraste a “Controle_Tratamentos_CJ.xlsx” para trazer as empresas"}
-      dica={<>Só na primeira vez: traz nome, CNPJ e endereço das empresas, e o site passa a sugerir unidade, material e operador. Os tratamentos de 2026 não aparecem aqui.</>}
+      titulo={ocupado ?? `Arraste a “${cfg.planilha.arquivo}” para trazer ${cfg.mann ? "os clientes" : "as empresas"}`}
+      dica={<>Só na primeira vez: traz nome, CNPJ e endereço {cfg.mann ? "dos clientes" : "das empresas"}, e o site passa a sugerir unidade, material e operador. Os tratamentos de 2026 não aparecem aqui.</>}
       accept=".xlsx"
       ocupado={!!ocupado}
       onArquivos={(fs) => void importar(fs)}
@@ -424,10 +443,10 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
             <input id="cj-data" type="date" min={`${ANO_MODELO_NOVO}-01-01`} value={form.data} onChange={(e) => setForm((f) => ({ ...f, data: e.target.value }))} />
           </div>
           <div className="field">
-            <label htmlFor="cj-empresa">Empresa</label>
+            <label htmlFor="cj-empresa">{cfg.rotulo}</label>
             <select id="cj-empresa" value={form.empresa} onChange={(e) => escolherEmpresa(e.target.value)}>
               <option value="">— escolha —</option>
-              {empresas.map((e) => (
+              {(cfg.mann ? [...empresas].sort((a, b) => a.empresa.localeCompare(b.empresa, "pt-BR")) : empresas).map((e) => (
                 <option key={e.empresa}>{e.empresa}</option>
               ))}
             </select>
@@ -437,7 +456,8 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
           {campoForm("material", "Material", "cj-l-materiais")}
           {campoForm("quantidade", "Quantidade")}
           {campoForm("operador", "Operador", "cj-l-operadores")}
-          <div className="field" style={{ gridColumn: "span 2" }}>
+          {cfg.mann && campoForm("veiculo", "Veículo (placa)")}
+          <div className="field" style={cfg.mann ? undefined : { gridColumn: "span 2" }}>
             <label htmlFor="cj-horarios">Horários do dia</label>
             <input id="cj-horarios" type="text" placeholder="8h, 11h, 14h, 20h, 23h30" value={form.horarios} onChange={(e) => setForm((f) => ({ ...f, horarios: e.target.value }))} onKeyDown={(e) => e.key === "Enter" && montar()} />
           </div>
@@ -459,7 +479,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
               <table className="dados compacta">
                 <thead>
                   <tr>
-                    {["Data", "Horário", "Empresa", "Material", "Quant.", "Operador", "Unidade", ""].map((t) => (
+                    {["Data", "Horário", cfg.rotulo, "Material", "Quant.", "Operador", "Unidade", ""].map((t) => (
                       <th key={t}>{t}</th>
                     ))}
                   </tr>
@@ -539,7 +559,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
             <table className="dados compacta">
               <thead>
                 <tr>
-                  {["", "Nº previsto", "Data", "Horário", "Empresa", "Material", "Quant.", "Operador", "Unidade", ""].map((t, i) => (
+                  {["", "Nº previsto", "Data", "Horário", cfg.rotulo, "Material", "Quant.", "Operador", "Unidade", ""].map((t, i) => (
                     <th key={i}>{t}</th>
                   ))}
                 </tr>
@@ -588,7 +608,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
               {ocupado ?? `Gerar ${escolhidos.length} comunicado${escolhidos.length === 1 ? "" : "s"} (PDF)`}
             </button>
             {pasta?.ok ? (
-              <span className="hint">Os PDFs são salvos na pasta da CJ.</span>
+              <span className="hint">Os PDFs são salvos na pasta da {cfg.nome}{cfg.mann ? ", no mês do tratamento" : ""}.</span>
             ) : pastaSuportada() ? (
               <button type="button" className="btn" onClick={() => void ligarPasta()}>
                 {pasta ? "Liberar a pasta para salvar os PDFs" : "Escolher a pasta “Madeireiras 2”"}
@@ -641,7 +661,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
             <label htmlFor="cj-f-busca">Buscar</label>
             <input id="cj-f-busca" type="text" placeholder="aviso, certificado, ciclo…" value={filtro.busca} onChange={(e) => mudarFiltro({ busca: e.target.value })} />
           </div>
-          <button type="button" className="btn" onClick={() => void excelDoControle({ linhas: doSite, empresas }).then((b) => baixar(b, "Controle CJ Tedeski.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")).catch((e) => falhou(e, "Não consegui gerar o Excel."))}>
+          <button type="button" className="btn" onClick={() => void (cfg.mann ? excelDaMann : excelDoControle)({ linhas: doSite, empresas }).then((b) => baixar(b, `${cfg.titulo}.xlsx`, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")).catch((e) => falhou(e, "Não consegui gerar o Excel."))}>
             Baixar em Excel
           </button>
         </div>
@@ -649,7 +669,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
           <table className="dados compacta">
             <thead>
               <tr>
-                {["Aviso", "Situação", "Tratamento", "Empresa", "Material", "Quant.", "Unidade", "Operador", "Ciclo", "Cert.", "NF-e", ""].map((t, i) => (
+                {["Aviso", "Situação", "Tratamento", cfg.rotulo, ...(cfg.mann ? ["Material e quantidade", "Total"] : ["Material", "Quant."]), "Unidade", "Operador", "Ciclo", "Cert.", "NF-e", ...(cfg.mann ? ["Saldo"] : []), ""].map((t, i) => (
                   <th key={i}>{t}</th>
                 ))}
               </tr>
@@ -657,7 +677,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
             <tbody>
               {!visiveis.length && (
                 <tr>
-                  <td className="empty-row" colSpan={12}>
+                  <td className="empty-row" colSpan={14}>
                     {doSite.length ? "Nada com esse filtro." : "Nenhum comunicado de 2027 ainda."}
                   </td>
                 </tr>
@@ -673,25 +693,31 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
                     <td>
                       <span className={`badge ${s.classe}`}>{s.nome}</span>
                     </td>
-                    <td>
+                    <td style={{ whiteSpace: cfg.mann ? "normal" : undefined }}>
                       {l.data} {l.horario}
                     </td>
                     <td style={{ whiteSpace: "normal" }}>{l.empresa} · {l.local}</td>
-                    <td style={{ whiteSpace: "normal" }}>{l.material}</td>
-                    <td>{l.quantidade}</td>
-                    <td>{l.unidade}</td>
+                    {/* Na Mann a quantidade pode ser uma frase ("150 paletes e 42 kits…"): vai embaixo do material. */}
+                    <td style={{ whiteSpace: "normal", minWidth: cfg.mann ? 190 : undefined }}>
+                      {l.material}
+                      {cfg.mann && <div className="hint" style={{ margin: 0 }}>{l.quantidade}</div>}
+                    </td>
+                    {!cfg.mann && <td>{l.quantidade}</td>}
+                    {cfg.mann && <td><Celula valor={totalDa(l)} rotulo={`total de peças do ${l.numero}`} largura={56} onGravar={(v) => gravarCampo(l, "total", v)} /></td>}
+                    <td title={l.veiculo}>{l.unidade}</td>
                     {(
                       [
                         ["operador", 82],
                         ["ciclo", 52],
                         ["certificado", 78],
                         ["nfe", 56],
+                        ...(cfg.mann ? ([["declaracao", 56]] as const) : []),
                       ] as const
                     ).map(([k, w]) => (
-                      <td key={k} style={{ whiteSpace: "normal" }}><Celula valor={l[k]} rotulo={`${k} do ${l.numero}`} largura={w} lista={k === "operador" ? "cj-l-operadores" : undefined} onGravar={(v) => gravarCampo(l, k, v)} /></td>
+                      <td key={k} style={{ whiteSpace: "normal" }}><Celula valor={(k === "declaracao" ? l.declaracao || totalDa(l) : l[k]) ?? ""} rotulo={`${k} do ${l.numero}`} largura={w} lista={k === "operador" ? "cj-l-operadores" : undefined} onGravar={(v) => gravarCampo(l, k, v)} /></td>
                     ))}
                     <td>
-                      <span style={{ display: "flex", flexWrap: "wrap", gap: 5, width: 136 }}>
+                      <span style={{ display: "flex", flexWrap: "wrap", gap: 5, width: cfg.mann ? 78 : 136 }}>
                           <button type="button" className="btn btn-sm" disabled={!!ocupado} onClick={() => void pdfDeNovo(l)}>
                             PDF
                           </button>
@@ -726,10 +752,16 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
       </div>
 
       <div className="section-title">
-        <h2>Empresas atendidas</h2>
+        <h2>{cfg.rotuloPlural}</h2>
         <p>Nome, CNPJ e endereço que saem no comunicado.</p>
       </div>
       <div className="card" style={{ marginBottom: 14 }}>
+        {empresas.length > 15 && (
+          <div className="field" style={{ marginBottom: 12, maxWidth: 360 }}>
+            <label htmlFor="cj-e-busca">Buscar {cfg.rotulo.toLowerCase()}</label>
+            <input id="cj-e-busca" type="text" placeholder="nome, CNPJ ou cidade" value={buscaEmpresa} onChange={(e) => setBuscaEmpresa(e.target.value)} />
+          </div>
+        )}
         <div className="table-wrap">
           <table className="dados compacta">
             <thead>
@@ -740,7 +772,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
               </tr>
             </thead>
             <tbody>
-              {(empresasEdit ?? empresas).map((e, i) => (
+              {empresasVistas.map(({ e, i }) => (
                 <tr key={i}>
                   {(["empresa", "nome", "cnpj", "endereco", "email", "telefone"] as const).map((k) => (
                     <td key={k} style={{ whiteSpace: "normal" }}>
@@ -757,13 +789,14 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
             </tbody>
           </table>
         </div>
+        {empresasVistas.length < (empresasEdit ?? empresas).length && <p className="hint">Mostrando {empresasVistas.length} de {(empresasEdit ?? empresas).length}: use a busca para achar os outros.</p>}
         <div className="actions" style={{ marginTop: 12 }}>
           {empresasEdit ? (
             <>
               <button type="button" className="btn" onClick={() => setEmpresasEdit((es) => [...es!, { empresa: "", nome: "", cnpj: "", endereco: "", email: "", telefone: "" }])}>
-                + Empresa
+                + {cfg.rotulo}
               </button>
-              <button type="button" className="btn primary" disabled={!!ocupado} onClick={() => void mandar({ acao: "empresas", empresas: empresasEdit }, "Empresas gravadas.").then((r) => r && setEmpresasEdit(null))}>
+              <button type="button" className="btn primary" disabled={!!ocupado} onClick={() => void mandar({ acao: "empresas", empresas: empresasEdit }, `${cfg.rotuloPlural} ${cfg.mann ? "gravados" : "gravadas"}.`).then((r) => r && setEmpresasEdit(null))}>
                 Salvar
               </button>
               <button type="button" className="btn" onClick={() => setEmpresasEdit(null)}>
@@ -778,7 +811,7 @@ export function ControleCj({ senha, sair }: { senha: string; sair: () => void })
         </div>
       </div>
 
-      {retificando && <RetificarCj key={retificando.numero} atual={retificando} emitidos={dados.emitidos} materiais="cj-l-materiais" ocupado={!!ocupado} onGerar={(c) => void retificar(c)} onFechar={() => setRetificando(null)} />}
+      {retificando && <RetificarCj key={retificando.numero} mann={cfg.mann} unidades="cj-l-unidades" atual={retificando} emitidos={dados.emitidos} materiais="cj-l-materiais" ocupado={!!ocupado} onGerar={(c) => void retificar(c)} onFechar={() => setRetificando(null)} />}
 
       {toast && (
         <div id="toast-host" role="status">

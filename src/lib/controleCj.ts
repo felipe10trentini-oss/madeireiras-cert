@@ -1,10 +1,53 @@
-// Controle de tratamentos da CJ Tedeski no site (substitui a aba CONTROLE da "Controle_Tratamentos_CJ.xlsx" de
-// 2027 em diante): a programação é lançada uma vez e o comunicado sai dela. Os de 2026 são o histórico importado
+// Controle de tratamentos da CJ Tedeski e da Mann Móvel no site (substitui a aba CONTROLE da
+// "Controle_Tratamentos_CJ.xlsx" e a aba Serviços da "Serviços Móvel HT 0765.xlsx" de 2027 em diante): a programação é lançada uma vez e o comunicado sai dela. Os de 2026 são o histórico importado
 // da planilha, só para consulta. Aqui ficam os tipos e as regras (sem rede), usados na tela e no servidor.
 import { ANO_MODELO_NOVO, anoDoNumero } from "./comunicado2027Texto";
 import type { CampoComunicado } from "./comunicadoModelo";
+import { cidadeDoEndereco, CNPJ_MANN_MOVEL } from "./relatorioMannMovel";
 
 export const CNPJ_CJ = "13273758000145";
+
+export interface ConfigControle {
+  id: "cj" | "mann";
+  cnpj: string;
+  /** Como a empresa aparece nos textos: "da CJ", "da Mann". */
+  nome: string;
+  titulo: string;
+  /** "Empresa" na CJ, "Cliente" na Mann. */
+  rotulo: string;
+  rotuloPlural: string;
+  /** Mann Móvel: veículo, total de peças, saldo da declaração, sufixos da tabela dela e pasta por mês. */
+  mann: boolean;
+  planilha: { arquivo: string; aba: RegExp; empresa: RegExp };
+  nomePdf: (numero: string, local: string) => string;
+}
+export const CONTROLES: Record<ConfigControle["id"], ConfigControle> = {
+  cj: {
+    id: "cj",
+    cnpj: CNPJ_CJ,
+    nome: "CJ",
+    titulo: "Controle CJ Tedeski",
+    rotulo: "Empresa",
+    rotuloPlural: "Empresas",
+    mann: false,
+    planilha: { arquivo: "Controle_Tratamentos_CJ.xlsx", aba: /^controle$/i, empresa: /^empresa$/ },
+    // Como já está na pasta da CJ: "COMUNICADO 566-2026 - CJ Tedeski (salto).pdf".
+    nomePdf: (numero, local) => `COMUNICADO ${numero.replace("/", "-")} - CJ Tedeski (${local.toLowerCase().replace(/[\\/:*?"<>|]/g, " ").trim()}).pdf`,
+  },
+  mann: {
+    id: "mann",
+    cnpj: CNPJ_MANN_MOVEL,
+    nome: "Mann",
+    titulo: "Controle Mann Móvel",
+    rotulo: "Cliente",
+    rotuloPlural: "Clientes",
+    mann: true,
+    planilha: { arquivo: "COMUNICADO 001-2026- MANN (BR-PR0765).xlsx", aba: /^base$/i, empresa: /^cliente$/ },
+    // Como nas pastas do mês: "COMUNICADO 1600-2026-AQ MANN (BR-PR0765).pdf".
+    nomePdf: (numero) => `COMUNICADO ${numero.replace("/", "-")} MANN (BR-PR0765).pdf`,
+  },
+};
+export const controleDe = (id: unknown): ConfigControle | null => (id === "cj" || id === "mann" ? CONTROLES[id] : null);
 
 export type SituacaoCj = "pendente" | "comunicado" | "cancelado" | "nao_executado";
 
@@ -25,8 +68,14 @@ export interface LinhaCj {
   certificado: string;
   serie: string;
   nfe: string;
+  /** Mann: placa, total de peças (vazio = a soma da quantidade) e o que falta declarar (vazio = o total). */
+  veiculo?: string;
+  total?: string;
+  declaracao?: string;
   /** Sufixo da última alteração/cancelamento emitidos ("A", "C"). */
   retificacao?: string;
+  /** Sufixos já trazidos do registro ("AH,AQ"). */
+  retificacoes?: string;
   /** Quem mexeu por último. */
   por?: string;
 }
@@ -38,6 +87,11 @@ export interface EmpresaCj {
   endereco: string;
   email?: string;
   telefone?: string;
+  /** Mann: o resto da aba DADOS. */
+  contratante?: string;
+  contato?: string;
+  telefoneResp?: string;
+  obs?: string;
 }
 
 export interface EstadoCj {
@@ -47,7 +101,7 @@ export interface EstadoCj {
 
 /** Campos digitados no lançamento (travam depois do comunicado) e os que se completam depois do tratamento. */
 export const CAMPOS_PROGRAMACAO = ["data", "horario", "empresa", "local", "material", "quantidade", "unidade"] as const;
-export const CAMPOS_DEPOIS = ["operador", "ciclo", "certificado", "serie", "nfe"] as const;
+export const CAMPOS_DEPOIS = ["operador", "ciclo", "certificado", "serie", "nfe", "veiculo", "total", "declaracao"] as const;
 export type CampoCj = (typeof CAMPOS_PROGRAMACAO)[number] | (typeof CAMPOS_DEPOIS)[number];
 
 const p2 = (n: number | string) => String(n).padStart(2, "0");
@@ -143,8 +197,33 @@ export function repetido(l: Pick<LinhaCj, "data" | "horario" | "unidade"> & { id
   return linhas.find((x) => x.id !== l.id && x.data === l.data && h != null && horarioCj(x.horario) === h && semAcento(x.unidade) === semAcento(l.unidade) && (x.situacao === "pendente" || x.situacao === "comunicado"));
 }
 
-/** Valores do comunicado de uma linha, no estilo da planilha da CJ. */
-export function valoresDaLinha(l: LinhaCj, e: EmpresaCj, duracao: string): Partial<Record<CampoComunicado, string>> {
+/** "150 paletes e 42 kits caixas (composto por 42 bases…)" -> 192: o que está entre parênteses compõe o kit. */
+export const totalPecas = (quantidade: string): number =>
+  (quantidade.replace(/\([^)]*\)?/g, " ").match(/\d[\d.]*/g) ?? []).reduce((s, x) => s + (parseInt(x.replace(/\./g, ""), 10) || 0), 0);
+export const totalDa = (l: LinhaCj): string => l.total || String(totalPecas(l.quantidade) || "");
+
+/** Placa usada por último na unidade ("Unidade 1" -> "ATU0J29"). */
+export const veiculoDa = (unidade: string, linhas: LinhaCj[]): string =>
+  linhas.filter((l) => l.veiculo && semAcento(l.unidade) === semAcento(unidade)).sort(porTempo).pop()?.veiculo ?? "";
+
+/** Valores do comunicado de uma linha, no estilo da planilha da empresa. */
+export function valoresDaLinha(l: LinhaCj, e: EmpresaCj, duracao: string, cfg: ConfigControle): Partial<Record<CampoComunicado, string>> {
+  if (cfg.mann)
+    return {
+      numero: l.numero,
+      aviso: l.numero,
+      tomador: `${e.nome} - CNPJ: ${e.cnpj}`,
+      local: e.endereco,
+      cidade: l.local,
+      interessado: l.empresa,
+      produto: l.material,
+      unidade: l.unidade,
+      quantidade: l.quantidade,
+      data: l.data,
+      horario: horarioCj(l.horario) ?? l.horario,
+      duracao,
+      temperatura: "56°C",
+    };
   return {
     numero: l.numero,
     tomador: `${e.nome} - CNPJ: ${e.cnpj}`,
@@ -162,22 +241,21 @@ export function valoresDaLinha(l: LinhaCj, e: EmpresaCj, duracao: string): Parti
 }
 
 /** Dados de um comunicado emitido (aba Comunicados) trazidos para a linha do controle. */
-export function linhaDoEmitido(v: Partial<Record<CampoComunicado, string>>, linhas: LinhaCj[], empresas: EmpresaCj[]): Pick<LinhaCj, (typeof CAMPOS_PROGRAMACAO)[number]> {
+export function linhaDoEmitido(v: Partial<Record<CampoComunicado, string>>, linhas: LinhaCj[], empresas: EmpresaCj[], cfg: ConfigControle): Pick<LinhaCj, (typeof CAMPOS_PROGRAMACAO)[number]> {
   // Volta à grafia já usada no controle ("ELOPACK FILIAL" -> "Elopack filial").
   const como = (s: string, usados: string[]) => usados.find((u) => semAcento(u) === semAcento(s)) ?? s;
   const digitos = (s: string) => s.replace(/\D/g, "");
   const cnpj = digitos((v.tomador ?? "").match(/\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}/)?.[0] ?? "");
-  const empresa = empresas.find((e) => semAcento(e.empresa) === semAcento(v.interessado ?? "")) ?? empresas.find((e) => cnpj && digitos(e.cnpj) === cnpj);
+  const doCnpj = empresas.filter((e) => cnpj && digitos(e.cnpj) === cnpj);
+  // Na Mann o mesmo CNPJ pode ter mais de um pátio: vale o do endereço do comunicado.
+  const empresa = empresas.find((e) => semAcento(e.empresa) === semAcento(v.interessado ?? "")) ?? doCnpj.find((e) => semAcento(e.endereco) === semAcento(v.local ?? "")) ?? doCnpj[0];
   return {
     data: v.data ?? "",
     horario: horarioCj(v.horario ?? "") ?? v.horario ?? "",
-    empresa: empresa?.empresa ?? v.interessado ?? v.tomador ?? "",
-    local: como(v.cidade ?? "", linhas.map((l) => l.local)),
+    empresa: empresa?.empresa ?? v.interessado ?? (cfg.mann ? (v.tomador ?? "").split(/;|\s+-\s+CNPJ/i)[0].trim() : v.tomador) ?? "",
+    local: como(v.cidade || (cfg.mann ? cidadeDoEndereco(v.local) : ""), linhas.map((l) => l.local)),
     material: como(v.produto ?? "", linhas.map((l) => l.material)),
     quantidade: v.quantidade ?? "",
     unidade: como((v.unidade ?? "").replace(/^C[ÂA]MA?E?RA\s+/i, ""), linhas.map((l) => l.unidade)),
   };
 }
-
-/** Nome do PDF como já está na pasta da CJ: "COMUNICADO 566-2026 - CJ Tedeski (salto).pdf". */
-export const nomePdfCj = (numero: string, local: string) => `COMUNICADO ${numero.replace("/", "-")} - CJ Tedeski (${local.toLowerCase().replace(/[\\/:*?"<>|]/g, " ").trim()}).pdf`;

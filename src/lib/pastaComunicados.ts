@@ -17,6 +17,7 @@ export interface Pasta extends Entrada {
   kind: "directory";
   values(): AsyncIterable<Entrada>;
   getFileHandle(nome: string, o?: { create?: boolean }): Promise<Arquivo>;
+  getDirectoryHandle(nome: string, o?: { create?: boolean }): Promise<Pasta>;
   queryPermission?(o: { mode: Modo }): Promise<PermissionState>;
   requestPermission?(o: { mode: Modo }): Promise<PermissionState>;
 }
@@ -182,6 +183,28 @@ export async function ultimoDaPasta(raiz: Pasta, empresa: Madeireira): Promise<U
   };
   await olhar(pasta, 1, pasta.name);
   return { pasta: pasta.name, numero: melhor, arquivo, porAno, destino, caminhoDestino, nomes, excel };
+}
+
+const MESES_PASTA = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+
+/**
+ * Pasta dos comunicados do mês da Mann Móvel ("Mann Caminhões Matriz 765/Certificados Mestres + …/2027/
+ * 1- Janeiro/Comunicados"). Ano ou mês que ainda não tem pasta é criado com o nome no padrão das outras.
+ */
+export async function pastaDoMesMann(raiz: Pasta, data: string): Promise<{ destino: Pasta; caminho: string } | null> {
+  const [, mes, ano] = data.split("/").map(Number);
+  if (!mes || !ano) return null;
+  const achar = async (dir: Pasta, re: RegExp) => {
+    for await (const e of dir.values()) if (e.kind === "directory" && re.test(e.name)) return e as Pasta;
+    return null;
+  };
+  const empresa = await achar(raiz, /^Mann Caminh/i);
+  const mestres = empresa && (await achar(empresa, /^Certificados Mestres/i));
+  if (!mestres) return null;
+  const doAno = (await achar(mestres, new RegExp(`^${ano}$`))) ?? (await mestres.getDirectoryHandle(String(ano), { create: true }));
+  const doMes = (await achar(doAno, new RegExp(`^0?${mes}\\s*[-.]`))) ?? (await doAno.getDirectoryHandle(`${mes}- ${MESES_PASTA[mes - 1]}`, { create: true }));
+  const destino = (await achar(doMes, /^Comunicados?$/i)) ?? (await doMes.getDirectoryHandle("Comunicados", { create: true }));
+  return { destino, caminho: `${ano}/${doMes.name}/${destino.name}` };
 }
 
 /**
