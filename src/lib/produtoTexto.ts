@@ -64,6 +64,29 @@ export function somaDeItens(texto: string): number | null {
   return itens.length ? itens.reduce((s, n) => s + n, 0) : null;
 }
 
+/**
+ * Total de material do comunicado com mais de um item, o número que o operador põe no controlador:
+ * "20 paletes e 500 ripas" -> "520"; "14 m³ de eucalipto e 10 m³ de pinus" -> "24 m³". Medidas, composição do
+ * kit e características ("paletes de 4 entradas", "PZ-03") não contam. Null com um item só ou quando não dá
+ * para somar (peças com m³): melhor sem total do que com o total errado.
+ */
+export function totalDeMateriais(quantidade: string): string | null {
+  const t = (quantidade ?? "")
+    .replace(/\([^)]*\)?/g, " ")
+    .replace(/\d+(?:[.,]\d+)?\s*(?:mm|cm|m)?\s*[x×]\s*(?=\d)/gi, "×") // "1200 x 1000 mm" -> "×1000 mm"
+    .replace(/×\d+(?:[.,]\d+)?\s*(?:mm|cm|m)?(?![a-zà-ú\d])/gi, " ");
+  const num = (s: string) => Number(s.replace(/\.(?=\d{3}(?!\d))/g, "").replace(",", "."));
+  const m3 = [...t.matchAll(/(\d[\d.]*(?:,\d+)?)\s*m[³3]/gi)].map((m) => num(m[1]));
+  const pecas = t.split("\n").flatMap((l) =>
+    [...l.matchAll(/(?<![\d×.,/])(?<![a-zà-ú]-)(?<!(?:^|\s)(?:de|com|por|tipo|n[º°o.]*)\s+)(\d{1,3}(?:\.\d{3})+|\d+)(?![\d×.,])\s*-?\s*(?!mm\b|cm\b|m\b|m[³3])(?=[a-zà-ú])/gi)].map((m) => num(m[1]))
+  );
+  if (m3.length && pecas.length) return null;
+  const itens = m3.length ? m3 : pecas;
+  if (itens.length < 2) return null;
+  const soma = itens.reduce((s, n) => s + n, 0).toLocaleString("pt-BR", { maximumFractionDigits: 3 });
+  return m3.length ? `${soma} m³` : soma;
+}
+
 /** Soma dos fardos/grades/pacotes citados no texto ("5 fardos", "48 GRADES", "40FAR"). */
 export function fardos(texto: string): number | null {
   let total = 0;

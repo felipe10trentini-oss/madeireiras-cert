@@ -10,6 +10,7 @@ import { partirNumero } from "./comunicadoRetificacao";
 import { QUADROS_2027, ROTULO_CAMARA, type Quadro2027 } from "./comunicado2027Texto";
 import type { Cor } from "./corComunicado";
 import type { FontesPdf } from "./declaracaoLgPdf";
+import { totalDeMateriais } from "./produtoTexto";
 
 export type Situacao = "emitido" | "alteracao" | "cancelado";
 export type ValoresComunicado = Partial<Record<CampoComunicado, string>>;
@@ -182,6 +183,8 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
   const tom = partirTomador(v("tomador"));
   const ouTraco = (t: string) => t || "-";
   const frase = (t: string) => (/[a-zà-ÿ]/.test(t) ? t : t.charAt(0) + t.slice(1).toLowerCase()); // CJ: "PALETES DE MADEIRA"
+  // Mais de um item ("20 paletes e 500 ripas"): o total que o operador põe no controlador.
+  const total = totalDeMateriais(v("quantidade"));
   const textos: Record<Exclude<Quadro2027, "aviso">, string> = {
     tomador: ouTraco(tom.nome),
     cnpj: ouTraco(tom.cnpj),
@@ -191,6 +194,7 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
     produto: ouTraco(frase(v("produto"))),
     volumes: v("volumes") || "Unidades",
     quantidade: ouTraco(v("quantidade")),
+    total: total ?? "",
     marcas: v("marcas") || "N/A",
     modalidade: v("modalidade") || "Tratamento Térmico HT - AQF",
     data: ouTraco(v("data")),
@@ -202,13 +206,13 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
   // Grade de 6 colunas. Quantidade comprida (lista de itens, "36 fardos - 59,400 m³") ganha a linha toda.
   const col = L - 2 * PAD;
   const larguraDe = (n: number) => (col * n) / 6;
-  const qtdLonga = textos.quantidade.includes("\n") || b.widthOfTextAtSize(limpa(textos.quantidade), VAL) > larguraDe(1) - 12;
+  const qtdLonga = !!total || textos.quantidade.includes("\n") || b.widthOfTextAtSize(limpa(textos.quantidade), VAL) > larguraDe(1) - 12;
   type Quadro = keyof typeof textos;
   const grade: [Quadro, number][][] = [
     [["tomador", 4], ["cnpj", 2]],
     v("unidade") ? [["local", 4], ["destino", 1], ["unidade", 1]] : [["local", 5], ["destino", 1]],
     ...(qtdLonga
-      ? ([[["produto", 4], ["volumes", 1], ["marcas", 1]], [["quantidade", 6]]] as [Quadro, number][][])
+      ? ([[["produto", 4], ["volumes", 1], ["marcas", 1]], total ? [["quantidade", 5], ["total", 1]] : [["quantidade", 6]]] as [Quadro, number][][])
       : ([[["produto", 3], ["volumes", 1], ["quantidade", 1], ["marcas", 1]]] as [Quadro, number][][])),
   ];
   const linhasGrade = grade.map((l) => {

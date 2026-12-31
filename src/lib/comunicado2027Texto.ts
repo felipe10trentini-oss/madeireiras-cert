@@ -23,6 +23,8 @@ export const QUADROS_2027 = {
   produto: ["Produto a ser tratado", "Produto a ser tratado"],
   volumes: ["Volumes", "Nº e descrição dos volumes"],
   quantidade: ["Quantidade", "Quantidade"],
+  // Só com mais de um item; é a soma da quantidade, então não volta como campo na leitura.
+  total: ["Total de material", ""],
   marcas: ["Marcas distintivas", "Marcas distintivas"],
   modalidade: ["Modalidade", "Modalidade de tratamento"],
   data: ["Início", "Data do início do tratamento"],
