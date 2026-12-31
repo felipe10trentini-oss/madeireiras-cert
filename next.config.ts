@@ -32,6 +32,8 @@ const nextConfig: NextConfig = {
     "/api/comunicados/ler": OCR,
     // Documentos da remessa da declaração em imagem (foto/print da nota, do BL…).
     "/api/declaracoes/nf": OCR,
+    // Fontes do PDF do comunicado feito no servidor (link do operador).
+    "/c/*": ["./public/fontes/*.woff"],
   },
   // A aba Cadastros abre dentro do Controle de Curvas (ver EmbedCadastros); nenhum outro site pode.
   async headers() {
