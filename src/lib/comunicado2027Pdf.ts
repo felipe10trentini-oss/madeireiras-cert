@@ -130,8 +130,6 @@ const PAD = 14;
 const ROT = 7.5;
 const VAL = 9.75;
 
-const p2 = (n: number) => String(n).padStart(2, "0");
-
 export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
@@ -234,7 +232,6 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
   const linhasRef = ref ? quebrar(ref, b, 8.75, L - 2 * PAD) : [];
   const hRef = linhasRef.length ? linhasRef.length * 11.5 + 8 : 0;
   const hObs = obs.length * 12;
-  const hRodape = 24;
 
   // Cabeçalho da empresa: o nº e a situação à direita; logo, nome e dados à esquerda.
   const tamNum = 21;
@@ -267,7 +264,7 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
   const hEmp = nomeLin.length * nome.tam * 1.15 + info.length * 10.5 + 1;
   const hTopo = Math.max(60, hEmp + 14);
 
-  const altura = Math.max(330, hTopo + hRef + 12 + hGrade + 10 + hTrat + 10 + hObs + 10 + hRodape);
+  const altura = Math.max(330, hTopo + hRef + 12 + hGrade + 10 + hTrat + 10 + hObs + 10);
   const ALT = Math.max(MEIA_FOLHA, altura + 2 * MARGEM);
 
   const pg = doc.addPage([LARG, ALT]);
@@ -355,11 +352,7 @@ export async function gerarComunicado2027(c: Comunicado2027, fontes: FontesPdf):
   txt("Obs.:", gx, y, 9, b, VERDE);
   obs.forEach((l, i) => txt(l, gx + 28, y + i * 12, 9, r, TINTA));
 
-  // Rodapé e moldura.
-  const d = c.emitidoEm;
-  const em = `Emitido em ${p2(d.getDate())}/${p2(d.getMonth() + 1)}/${d.getFullYear()} ${p2(d.getHours())}h${p2(d.getMinutes())}`;
-  risco(X, T + altura - hRodape, X + L, T + altura - hRodape, LINHA_CLARA);
-  txt(em, X + L - PAD - r.widthOfTextAtSize(em, 8.25), T + altura - hRodape + 7.5, 8.25, r, CINZA);
+  // Moldura (sem a data e a hora da emissão no papel).
   pg.drawRectangle({ x: X, y: ALT - T - altura, width: L, height: altura, borderColor: LINHA, borderWidth: 0.75 });
 
   if (sit === "cancelado") {

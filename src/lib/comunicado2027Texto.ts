@@ -46,7 +46,8 @@ export function textoDo2027(texto: string): string | null {
   let obs: string[] | null = null;
   let atual: Quadro2027 | null = null;
   for (const l of linhas) {
-    if (/^Emitido em \d/.test(l) || /^-- \d+ of/.test(l)) break;
+    // Fim dos campos: o rodapé dos primeiros comunicados, o carimbo dos cancelados ou o fim da página.
+    if (/^Emitido em \d/.test(l) || l === "CANCELADO" || /^-- \d+ of/.test(l)) break;
     numero ||= l.match(/^(\d{1,5}\/\d{4}(?:-[A-Z]{1,4}\d*)?)\b/)?.[1] ?? "";
     const q = quadros.find(([k, [r]]) => (r === l || (k === "unidade" && l === ROTULO_CAMARA)) && !v[k]);
     if (q) v[(atual = q[0])] = [];
